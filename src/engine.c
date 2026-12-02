@@ -101,7 +101,7 @@ static bool load(const char *path, config *out, char *err, int errlen)
 {
     if (!path || !*path) return config_parse(config_default_text(), out, err, errlen);
     char *text = read_file(path);
-    if (!text) { snprintf(err, (size_t)errlen, "cannot read %s", path); return false; }
+    if (!text) { snprintf(err, (size_t)errlen, "cannot read the file"); return false; }
     bool ok = config_parse(text, out, err, errlen);
     free(text);
     return ok;

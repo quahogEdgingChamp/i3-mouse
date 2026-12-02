@@ -5,7 +5,7 @@ CFLAGS  ?= -O2 -g
 CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Isrc -Ibuild
 PREFIX  ?= $(HOME)/.local
 
-CORE    := src/keys.c src/config.c src/engine.c build/default_config.o
+CORE    := src/keys.c src/config.c src/engine.c src/selftest.c build/default_config.o
 UNAME   := $(shell uname -s)
 
 ifeq ($(UNAME),Darwin)
@@ -40,8 +40,9 @@ build/i3-mouse: src/main.c $(CORE) $(PLATFORM_SRC) src/*.h | build
 	$(CC) $(CFLAGS) -c src/config.c -o build/config.o
 	$(CC) $(CFLAGS) -c src/engine.c -o build/engine.o
 	$(CC) $(CFLAGS) -c src/main.c -o build/main.o
+	$(CC) $(CFLAGS) -c src/selftest.c -o build/selftest.o
 	$(CC) $(OBJCFLAGS) -c $(PLATFORM_SRC) -o build/platform.o
-	$(CC) build/keys.o build/config.o build/engine.o build/main.o build/default_config.o \
+	$(CC) build/keys.o build/config.o build/engine.o build/main.o build/selftest.o build/default_config.o \
 	      build/platform.o $(PLATFORM_LIBS) -o $@
 
 build/test_engine: tests/test_engine.c $(CORE) src/*.h | build

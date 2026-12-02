@@ -444,6 +444,17 @@ static bool start_tap(bool keys_only)
     return true;
 }
 
+static void selftest_next(void)
+{
+    double wait = selftest_step();
+    if (wait < 0) {
+        engine_shutdown();
+        exit(selftest_failures() ? 1 : 0);
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(),
+                   ^{ selftest_next(); });
+}
+
 static dispatch_source_t signal_source(int sig, void (^handler)(void))
 {
     signal(sig, SIG_IGN);
@@ -491,8 +502,11 @@ int plat_main(bool keys_only)
                 if (AXIsProcessTrusted() && start_tap(keys_only)) {
                     [t invalidate];
                     fprintf(stderr, "i3-mouse: permission granted, running.\n");
+                    if (app_selftest) selftest_next();
                 }
             }];
+        } else if (app_selftest) {
+            selftest_next();
         } else if (!keys_only) {
             fprintf(stderr, "i3-mouse: running. Press your activation key ($mod+m by default).\n");
         }

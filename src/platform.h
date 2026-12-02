@@ -53,4 +53,11 @@ void engine_tick(double now);
 bool engine_reload(void);
 void engine_shutdown(void);
 
+/* --selftest (src/selftest.c). A backend that supports it calls selftest_step()
+ * once the OS lets it post events, then again after each returned delay in
+ * seconds, until it returns < 0; then exits with selftest_failures() != 0. */
+extern bool app_selftest;
+double selftest_step(void);
+int    selftest_failures(void);
+
 #endif
