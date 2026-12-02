@@ -16,6 +16,14 @@ endif
 
 .PHONY: all test clean app install uninstall
 
+VERSION  := $(shell sed -n 's/^\#define VERSION "\(.*\)"/\1/p' src/main.c)
+APP      := build/I3Mouse.app
+APPDIR   ?= $(HOME)/Applications
+AGENT    := $(HOME)/Library/LaunchAgents/local.i3mouse.plist
+# Signing identity. "-" is ad-hoc: macOS then forgets the Accessibility
+# permission on every rebuild. See README for a stable self-signed identity.
+SIGN     ?= -
+
 all: build/i3-mouse
 
 build:
@@ -42,6 +50,29 @@ build/test_engine: tests/test_engine.c $(CORE) src/*.h | build
 
 test: build/test_engine
 	./build/test_engine
+
+# ---- macOS app bundle, login item ------------------------------------------
+app: build/i3-mouse
+	rm -rf $(APP)
+	mkdir -p $(APP)/Contents/MacOS
+	sed 's/@VERSION@/$(VERSION)/' packaging/macos/Info.plist > $(APP)/Contents/Info.plist
+	cp build/i3-mouse $(APP)/Contents/MacOS/i3-mouse
+	codesign --force --sign "$(SIGN)" --identifier local.i3mouse $(APP)
+
+install: app
+	mkdir -p "$(APPDIR)" "$(PREFIX)/bin" "$(HOME)/Library/LaunchAgents" "$(HOME)/Library/Logs"
+	-launchctl bootout gui/$$(id -u)/local.i3mouse 2>/dev/null
+	rm -rf "$(APPDIR)/I3Mouse.app"
+	cp -R $(APP) "$(APPDIR)/I3Mouse.app"
+	ln -sf "$(APPDIR)/I3Mouse.app/Contents/MacOS/i3-mouse" "$(PREFIX)/bin/i3-mouse"
+	sed -e 's|@APP@|$(APPDIR)/I3Mouse.app|' -e 's|@LOG@|$(HOME)/Library/Logs/i3-mouse.log|' \
+	    packaging/macos/local.i3mouse.plist > "$(AGENT)"
+	launchctl bootstrap gui/$$(id -u) "$(AGENT)"
+	@echo "Installed. Grant Accessibility to I3Mouse when macOS asks, then press Cmd+M."
+
+uninstall:
+	-launchctl bootout gui/$$(id -u)/local.i3mouse 2>/dev/null
+	rm -rf "$(APPDIR)/I3Mouse.app" "$(AGENT)" "$(PREFIX)/bin/i3-mouse"
 
 clean:
 	rm -rf build
