@@ -8,7 +8,7 @@ config file. Built for a 36-key Corne with home-row mods, and fine on any keyboa
 - **grid mode**: `h j k l` halve the screen until the cursor is where you want it
 - **scroll mode**: `h j k l` scroll smoothly
 
-macOS works now. Linux (X11, for i3) is in progress, then Windows. The core is portable
+macOS works now. Linux (X11, for i3) is written but untested on a real machine; Windows is next. The core is portable
 C with one small backend per OS.
 
 ## Install (macOS)
@@ -33,6 +33,23 @@ app then needs the Accessibility permission instead.
 > create a self-signed code-signing certificate once in Keychain Access (Certificate
 > Assistant → Create a Certificate → type *Code Signing*, name it `i3-mouse`), then
 > `make install SIGN=i3-mouse`.
+
+## Install (Linux, X11)
+
+Written and compile-checked, **not yet run on a real X server**. Needs a compositor
+(picom) for the transparent overlay.
+
+```sh
+# Debian/Ubuntu
+sudo apt install libx11-dev libxtst-dev libxrandr-dev libxrender-dev libxft-dev libxext-dev libxi-dev pkg-config xxd
+# Arch
+sudo pacman -S libx11 libxtst libxrandr libxrender libxft libxext libxi pkgconf vim
+make && make test && ./build/i3-mouse --selftest
+```
+
+Then add `exec --no-startup-id ~/path/to/i3-mouse` to your i3 config. If i3 already binds a
+chord i3-mouse wants, i3-mouse logs "already grabbed by another client" at startup. In picom,
+exclude `class_g = 'i3-mouse'` from shadows and fading.
 
 ## Using it
 
@@ -102,7 +119,7 @@ i3-mouse --print-config > ~/.config/i3-mouse/config
 i3-mouse --check            # parse it and list the modes
 ```
 
-Your file replaces the built-in one completely, as in i3. Reload with `$mod+Shift+c` in
+Your file replaces the built-in one completely, as in i3. Reload with `Shift+r` in
 normal mode, or `pkill -HUP i3-mouse`. A config with an error is reported and the old one
 stays in use.
 
@@ -140,6 +157,7 @@ src/config.c     the i3-style parser
 src/engine.c     modes, bindings, motion, hints, grid (portable, no OS calls)
 src/platform.h   the contract a backend implements
 src/macos/       Quartz event tap, synthetic mouse events, overlay windows
+src/x11/         XGrabKey/XGrabKeyboard, XTest, ARGB overlay windows (Xft, XRender)
 tests/           engine tests against a fake platform (make test, ASan + UBSan)
 ```
 
@@ -152,6 +170,6 @@ for hints). `currenti3cfg` is the i3 config the default bindings are modelled on
 
 ## Roadmap
 
-- Linux / X11 backend (i3), then Windows
+- run the X11 backend on the i3 machine and fix what turns up; Windows backend
 - hints on real buttons and links via the macOS Accessibility API, like Homerow
 - a menu bar icon showing the current mode
