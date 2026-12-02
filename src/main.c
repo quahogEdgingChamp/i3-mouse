@@ -1,0 +1,94 @@
+/* i3-mouse: drive the mouse from the keyboard, the i3 way. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "engine.h"
+#include "platform.h"
+
+#define VERSION "0.1.0"
+
+static bool keys_only;
+
+static const char *mods_text(unsigned m)
+{
+    static char buf[64];
+    buf[0] = 0;
+    if (m & MOD_SUPER) strcat(buf, "Super+");
+    if (m & MOD_CTRL)  strcat(buf, "Ctrl+");
+    if (m & MOD_ALT)   strcat(buf, "Alt+");
+    if (m & MOD_SHIFT) strcat(buf, "Shift+");
+    return buf;
+}
+
+bool input_key(keyid key, unsigned mods, bool down, bool repeat, int native)
+{
+    if (keys_only) {
+        if (!repeat)
+            printf("%-4s %s%-12s native=%d\n", down ? "down" : "up",
+                   key_is_modifier(key) ? "" : mods_text(mods),
+                   key == KEY_NONE ? "(unmapped)" : key_name(key), native);
+        fflush(stdout);
+        return false;
+    }
+    bool swallow = engine_key(key, mods, down, repeat);
+    return swallow;
+}
+
+static void usage(FILE *f)
+{
+    fprintf(f,
+        "usage: i3-mouse [-c FILE] [-v]   run (press $mod+m to start moving)\n"
+        "       i3-mouse --check [-c FILE] check the config and list the modes\n"
+        "       i3-mouse --keys            print the keys you press (Ctrl+C to stop)\n"
+        "       i3-mouse --print-config    print the built-in config\n"
+        "\n"
+        "Config: $I3MOUSE_CONFIG, $XDG_CONFIG_HOME/i3-mouse/config or\n"
+        "~/.config/i3-mouse/config; otherwise the built-in one.\n");
+}
+
+static int check(void)
+{
+    const config *c = engine_config();
+    const char *p = engine_config_path();
+    printf("config ok: %s\n", p[0] ? p : "built-in");
+    for (int m = 0; m < c->nmodes; m++) {
+        int n = 0;
+        for (int i = 0; i < c->nbinds; i++) n += c->binds[i].mode == m;
+        printf("  mode %-10s %3d bindings\n", c->modes[m], n);
+    }
+    for (int i = 0; i < c->nmodtaps; i++)
+        printf("  modtap %s acts as %s\n", key_name(c->modtaps[i].mod), key_name(c->modtaps[i].as));
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    const char *config_path = NULL;
+    bool verbose = false, do_check = false;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if ((!strcmp(a, "-c") || !strcmp(a, "--config")) && i + 1 < argc) config_path = argv[++i];
+        else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) verbose = true;
+        else if (!strcmp(a, "--keys")) keys_only = true;
+        else if (!strcmp(a, "--check")) do_check = true;
+        else if (!strcmp(a, "--print-config")) { fputs(config_default_text(), stdout); return 0; }
+        else if (!strcmp(a, "--version")) { puts("i3-mouse " VERSION); return 0; }
+        else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
+        else { usage(stderr); return 2; }
+    }
+    if (keys_only) {
+        fprintf(stderr, "Press keys; Ctrl+C to stop. Hold J, K, L to see which modifier your board sends.\n");
+        return plat_main(true);
+    }
+
+    char err[512];
+    if (!engine_init(config_path, verbose, err, sizeof err)) {
+        const char *p = engine_config_path();
+        fprintf(stderr, "i3-mouse: %s%s%s\n", p[0] ? p : "built-in config", ": ", err);
+        return 1;
+    }
+    if (do_check) return check();
+    if (verbose) fprintf(stderr, "i3-mouse: config %s\n", engine_config_path()[0] ? engine_config_path() : "built-in");
+    return plat_main(false);
+}
