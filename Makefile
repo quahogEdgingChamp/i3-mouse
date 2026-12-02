@@ -11,7 +11,12 @@ UNAME   := $(shell uname -s)
 ifeq ($(UNAME),Darwin)
   PLATFORM_SRC := src/macos/macos.m
   PLATFORM_LIBS := -framework Cocoa -framework ApplicationServices -framework QuartzCore
-  OBJCFLAGS := -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Isrc -Ibuild -O2 -g
+  PLATFORM_CFLAGS := -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Isrc -Ibuild -O2 -g
+else ifeq ($(UNAME),Linux)
+  X11_PKGS := x11 xtst xrandr xrender xft xext xi
+  PLATFORM_SRC := src/x11/x11.c
+  PLATFORM_LIBS := $(shell pkg-config --libs $(X11_PKGS)) -lm
+  PLATFORM_CFLAGS := $(CFLAGS) -D_GNU_SOURCE $(shell pkg-config --cflags $(X11_PKGS))
 endif
 
 .PHONY: all test clean app install uninstall
@@ -41,7 +46,7 @@ build/i3-mouse: src/main.c $(CORE) $(PLATFORM_SRC) src/*.h | build
 	$(CC) $(CFLAGS) -c src/engine.c -o build/engine.o
 	$(CC) $(CFLAGS) -c src/main.c -o build/main.o
 	$(CC) $(CFLAGS) -c src/selftest.c -o build/selftest.o
-	$(CC) $(OBJCFLAGS) -c $(PLATFORM_SRC) -o build/platform.o
+	$(CC) $(PLATFORM_CFLAGS) -c $(PLATFORM_SRC) -o build/platform.o
 	$(CC) build/keys.o build/config.o build/engine.o build/main.o build/selftest.o build/default_config.o \
 	      build/platform.o $(PLATFORM_LIBS) -o $@
 
