@@ -42,6 +42,7 @@ static void usage(FILE *f)
         "       i3-mouse --check [-c FILE] check the config and list the modes\n"
         "       i3-mouse --keys            print the keys you press (Ctrl+C to stop)\n"
         "       i3-mouse --print-config    print the built-in config\n"
+        "       i3-mouse --selftest        move the cursor through every mode and check it\n"
         "\n"
         "Config: $I3MOUSE_CONFIG, $XDG_CONFIG_HOME/i3-mouse/config or\n"
         "~/.config/i3-mouse/config; otherwise the built-in one.\n");
@@ -72,6 +73,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) verbose = true;
         else if (!strcmp(a, "--keys")) keys_only = true;
         else if (!strcmp(a, "--check")) do_check = true;
+        else if (!strcmp(a, "--selftest")) app_selftest = true;
         else if (!strcmp(a, "--print-config")) { fputs(config_default_text(), stdout); return 0; }
         else if (!strcmp(a, "--version")) { puts("i3-mouse " VERSION); return 0; }
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
