@@ -1,0 +1,502 @@
+/* macOS backend: a Quartz event tap reads the keyboard, synthetic Quartz events
+ * move and click, and borderless transparent windows draw the overlay.
+ * Needs the Accessibility permission (System Settings > Privacy & Security). */
+#import <ApplicationServices/ApplicationServices.h>
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+
+#include <signal.h>
+#include <stdarg.h>
+#include <time.h>
+
+#include "../engine.h"
+#include "../platform.h"
+
+/* ------------------------------------------------------------------ keys */
+
+static const struct { int code; keyid key; } KEYMAP[] = {
+    {0x00, KEY_A}, {0x01, KEY_S}, {0x02, KEY_D}, {0x03, KEY_F}, {0x04, KEY_H},
+    {0x05, KEY_G}, {0x06, KEY_Z}, {0x07, KEY_X}, {0x08, KEY_C}, {0x09, KEY_V},
+    {0x0B, KEY_B}, {0x0C, KEY_Q}, {0x0D, KEY_W}, {0x0E, KEY_E}, {0x0F, KEY_R},
+    {0x10, KEY_Y}, {0x11, KEY_T}, {0x12, KEY_1}, {0x13, KEY_2}, {0x14, KEY_3},
+    {0x15, KEY_4}, {0x16, KEY_6}, {0x17, KEY_5}, {0x18, KEY_EQUAL}, {0x19, KEY_9},
+    {0x1A, KEY_7}, {0x1B, KEY_MINUS}, {0x1C, KEY_8}, {0x1D, KEY_0},
+    {0x1E, KEY_RBRACKET}, {0x1F, KEY_O}, {0x20, KEY_U}, {0x21, KEY_LBRACKET},
+    {0x22, KEY_I}, {0x23, KEY_P}, {0x24, KEY_RETURN}, {0x25, KEY_L}, {0x26, KEY_J},
+    {0x27, KEY_APOSTROPHE}, {0x28, KEY_K}, {0x29, KEY_SEMICOLON},
+    {0x2A, KEY_BACKSLASH}, {0x2B, KEY_COMMA}, {0x2C, KEY_SLASH}, {0x2D, KEY_N},
+    {0x2E, KEY_M}, {0x2F, KEY_PERIOD}, {0x30, KEY_TAB}, {0x31, KEY_SPACE},
+    {0x32, KEY_GRAVE}, {0x33, KEY_BACKSPACE}, {0x35, KEY_ESCAPE},
+    {0x36, KEY_RSUPER}, {0x37, KEY_LSUPER}, {0x38, KEY_LSHIFT}, {0x39, KEY_CAPSLOCK},
+    {0x3A, KEY_LALT}, {0x3B, KEY_LCTRL}, {0x3C, KEY_RSHIFT}, {0x3D, KEY_RALT},
+    {0x3E, KEY_RCTRL}, {0x4C, KEY_RETURN},
+    {0x60, KEY_F5}, {0x61, KEY_F6}, {0x62, KEY_F7}, {0x63, KEY_F3}, {0x64, KEY_F8},
+    {0x65, KEY_F9}, {0x67, KEY_F11}, {0x6D, KEY_F10}, {0x6F, KEY_F12},
+    {0x73, KEY_HOME}, {0x74, KEY_PAGEUP}, {0x75, KEY_DELETE}, {0x76, KEY_F4},
+    {0x77, KEY_END}, {0x78, KEY_F2}, {0x79, KEY_PAGEDOWN}, {0x7A, KEY_F1},
+    {0x7B, KEY_LEFT}, {0x7C, KEY_RIGHT}, {0x7D, KEY_DOWN}, {0x7E, KEY_UP},
+};
+
+static keyid map_key(int code)
+{
+    for (size_t i = 0; i < sizeof KEYMAP / sizeof KEYMAP[0]; i++)
+        if (KEYMAP[i].code == code) return KEYMAP[i].key;
+    return KEY_NONE;
+}
+
+/* Device-dependent modifier bits (IOKit NX_DEVICE*KEYMASK): tell left from right. */
+static uint64_t side_mask(keyid k)
+{
+    switch (k) {
+    case KEY_LCTRL:  return 0x00000001;
+    case KEY_LSHIFT: return 0x00000002;
+    case KEY_RSHIFT: return 0x00000004;
+    case KEY_LSUPER: return 0x00000008;
+    case KEY_RSUPER: return 0x00000010;
+    case KEY_LALT:   return 0x00000020;
+    case KEY_RALT:   return 0x00000040;
+    case KEY_RCTRL:  return 0x00002000;
+    default: return 0;
+    }
+}
+
+static uint64_t generic_mask(keyid k)
+{
+    switch (key_modifier_bit(k)) {
+    case MOD_SHIFT: return kCGEventFlagMaskShift;
+    case MOD_CTRL:  return kCGEventFlagMaskControl;
+    case MOD_ALT:   return kCGEventFlagMaskAlternate;
+    case MOD_SUPER: return kCGEventFlagMaskCommand;
+    default: return 0;
+    }
+}
+
+static unsigned mods_from_flags(CGEventFlags f)
+{
+    unsigned m = 0;
+    if (f & kCGEventFlagMaskShift) m |= MOD_SHIFT;
+    if (f & kCGEventFlagMaskControl) m |= MOD_CTRL;
+    if (f & kCGEventFlagMaskAlternate) m |= MOD_ALT;
+    if (f & kCGEventFlagMaskCommand) m |= MOD_SUPER;
+    return m;
+}
+
+static CGEventFlags flags_from_mods(unsigned m)
+{
+    CGEventFlags f = 0;
+    if (m & MOD_SHIFT) f |= kCGEventFlagMaskShift;
+    if (m & MOD_CTRL) f |= kCGEventFlagMaskControl;
+    if (m & MOD_ALT) f |= kCGEventFlagMaskAlternate;
+    if (m & MOD_SUPER) f |= kCGEventFlagMaskCommand;
+    return f;
+}
+
+static CFMachPortRef tap;
+static bool modstate[KEY_COUNT];
+
+static CGEventRef tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef ev, void *ctx)
+{
+    (void)proxy; (void)ctx;
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (tap) CGEventTapEnable(tap, true);
+        return ev;
+    }
+    if (type != kCGEventKeyDown && type != kCGEventKeyUp && type != kCGEventFlagsChanged) return ev;
+
+    int code = (int)CGEventGetIntegerValueField(ev, kCGKeyboardEventKeycode);
+    CGEventFlags flags = CGEventGetFlags(ev);
+    unsigned mods = mods_from_flags(flags);
+    keyid k = map_key(code);
+
+    if (type == kCGEventFlagsChanged) {
+        if (!key_is_modifier(k)) return ev;          /* caps lock, fn */
+        bool down = (flags & side_mask(k)) != 0;
+        /* some remappers drop the side bits; fall back to the generic flag */
+        if (!(flags & 0x207f)) down = (flags & generic_mask(k)) != 0;
+        if (down == modstate[k]) return ev;
+        modstate[k] = down;
+        input_key(k, mods, down, false, code);
+        return ev;
+    }
+    bool down = type == kCGEventKeyDown;
+    bool repeat = CGEventGetIntegerValueField(ev, kCGKeyboardEventAutorepeat) != 0;
+    return input_key(k, mods, down, repeat, code) ? NULL : ev;
+}
+
+/* ------------------------------------------------------------------ pointer */
+
+static CGEventSourceRef src;
+static double scroll_rx, scroll_ry;   /* sub-pixel scroll carried to the next event */
+
+int plat_screens(prect *out, int max)
+{
+    CGDirectDisplayID ids[16];
+    uint32_t n = 0;
+    if (CGGetActiveDisplayList(16, ids, &n) != kCGErrorSuccess || !n) return 0;
+    CGDirectDisplayID main = CGMainDisplayID();
+    int k = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (uint32_t i = 0; i < n && k < max; i++) {
+            if ((ids[i] == main) != (pass == 0)) continue;
+            CGRect b = CGDisplayBounds(ids[i]);
+            out[k++] = (prect){b.origin.x, b.origin.y, b.size.width, b.size.height};
+        }
+    return k;
+}
+
+void plat_cursor(double *x, double *y)
+{
+    CGEventRef e = CGEventCreate(NULL);
+    CGPoint p = CGEventGetLocation(e);
+    CFRelease(e);
+    *x = p.x;
+    *y = p.y;
+}
+
+void plat_move(double x, double y, unsigned buttons, unsigned mods)
+{
+    double ox, oy;
+    plat_cursor(&ox, &oy);
+    CGEventType t = kCGEventMouseMoved;
+    CGMouseButton b = kCGMouseButtonLeft;
+    if (buttons & (1u << BTN_LEFT)) t = kCGEventLeftMouseDragged;
+    else if (buttons & (1u << BTN_RIGHT)) { t = kCGEventRightMouseDragged; b = kCGMouseButtonRight; }
+    else if (buttons & (1u << BTN_MIDDLE)) { t = kCGEventOtherMouseDragged; b = kCGMouseButtonCenter; }
+    CGEventRef e = CGEventCreateMouseEvent(src, t, CGPointMake(x, y), b);
+    CGEventSetIntegerValueField(e, kCGMouseEventDeltaX, (int64_t)lround(x - ox));
+    CGEventSetIntegerValueField(e, kCGMouseEventDeltaY, (int64_t)lround(y - oy));
+    CGEventSetFlags(e, flags_from_mods(mods));
+    CGEventPost(kCGHIDEventTap, e);
+    CFRelease(e);
+}
+
+void plat_button(int button, bool down, int clicks, double x, double y, unsigned mods)
+{
+    static const CGEventType DOWN[] = {kCGEventLeftMouseDown, kCGEventRightMouseDown, kCGEventOtherMouseDown};
+    static const CGEventType UP[] = {kCGEventLeftMouseUp, kCGEventRightMouseUp, kCGEventOtherMouseUp};
+    static const CGMouseButton BTN[] = {kCGMouseButtonLeft, kCGMouseButtonRight, kCGMouseButtonCenter};
+    CGEventRef e = CGEventCreateMouseEvent(src, down ? DOWN[button] : UP[button], CGPointMake(x, y), BTN[button]);
+    CGEventSetIntegerValueField(e, kCGMouseEventClickState, clicks);
+    CGEventSetFlags(e, flags_from_mods(mods));
+    CGEventPost(kCGHIDEventTap, e);
+    CFRelease(e);
+}
+
+void plat_scroll(double dx, double dy, unsigned mods)
+{
+    /* Quartz: positive wheel values scroll up / left, i.e. show content above */
+    scroll_ry -= dy;
+    scroll_rx -= dx;
+    int32_t iy = (int32_t)scroll_ry, ix = (int32_t)scroll_rx;
+    if (!iy && !ix) return;
+    scroll_ry -= iy;
+    scroll_rx -= ix;
+    CGEventRef e = CGEventCreateScrollWheelEvent2(src, kCGScrollEventUnitPixel, 2, iy, ix, 0);
+    CGEventSetIntegerValueField(e, kCGScrollWheelEventIsContinuous, 1);
+    CGEventSetFlags(e, flags_from_mods(mods));
+    CGEventPost(kCGHIDEventTap, e);
+    CFRelease(e);
+}
+
+double plat_now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+double plat_double_click_interval(void) { return [NSEvent doubleClickInterval]; }
+
+void plat_log(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+}
+
+/* ------------------------------------------------------------------ overlay */
+
+static NSColor *rgba(uint32_t c)
+{
+    return [NSColor colorWithSRGBRed:((c >> 24) & 0xff) / 255.0 green:((c >> 16) & 0xff) / 255.0
+                                blue:((c >> 8) & 0xff) / 255.0 alpha:(c & 0xff) / 255.0];
+}
+
+static double primary_height(void)
+{
+    return CGDisplayBounds(CGMainDisplayID()).size.height;
+}
+
+/* Quartz global rect (top-left origin) to Cocoa screen rect (bottom-left origin). */
+static NSRect to_cocoa(CGRect r)
+{
+    return NSMakeRect(r.origin.x, primary_height() - r.origin.y - r.size.height, r.size.width, r.size.height);
+}
+
+static overlay_t ov;          /* last overlay state from the engine */
+static char ov_typed[8];
+
+@interface RingView : NSView
+@end
+@implementation RingView
+- (void)drawRect:(NSRect)dirty
+{
+    (void)dirty;
+    const config *c = engine_config();
+    NSRect r = NSInsetRect(self.bounds, 2, 2);
+    NSBezierPath *p = [NSBezierPath bezierPathWithOvalInRect:r];
+    p.lineWidth = 2.5;
+    NSColor *col = rgba(ov.dragging ? c->color_indicator_drag : c->color_indicator);
+    if (ov.dragging) {
+        [[col colorWithAlphaComponent:0.35] setFill];
+        [p fill];
+    }
+    [col setStroke];
+    [p stroke];
+}
+@end
+
+@interface ScreenView : NSView
+@property CGRect cgBounds;    /* this display, in Quartz global coordinates */
+@end
+@implementation ScreenView
+- (BOOL)isFlipped { return YES; }
+
+- (void)drawLabel:(NSString *)text at:(NSPoint)pt size:(double)size color:(NSColor *)color
+{
+    NSDictionary *a = @{NSFontAttributeName: [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightBold],
+                        NSForegroundColorAttributeName: color};
+    NSSize s = [text sizeWithAttributes:a];
+    [text drawAtPoint:NSMakePoint(pt.x - s.width / 2, pt.y - s.height / 2) withAttributes:a];
+}
+
+- (void)drawRect:(NSRect)dirty
+{
+    (void)dirty;
+    const config *c = engine_config();
+    CGRect b = self.cgBounds;
+
+    if (ov.grid) {
+        CGRect g = CGRectMake(ov.grid_rect.x - b.origin.x, ov.grid_rect.y - b.origin.y, ov.grid_rect.w, ov.grid_rect.h);
+        NSColor *col = rgba(c->color_grid);
+        /* dim everything outside the area */
+        NSBezierPath *dim = [NSBezierPath bezierPathWithRect:self.bounds];
+        [dim appendBezierPathWithRect:g];
+        dim.windingRule = NSWindingRuleEvenOdd;
+        [[NSColor colorWithWhite:0 alpha:0.25] setFill];
+        [dim fill];
+        if (CGRectIntersectsRect(g, self.bounds)) {
+            [[col colorWithAlphaComponent:0.08] setFill];
+            NSRectFillUsingOperation(g, NSCompositingOperationSourceOver);
+            [col setStroke];
+            NSBezierPath *frame = [NSBezierPath bezierPathWithRect:NSInsetRect(g, 1, 1)];
+            frame.lineWidth = 2;
+            [frame stroke];
+            NSBezierPath *cross = [NSBezierPath bezierPath];
+            [cross moveToPoint:NSMakePoint(CGRectGetMidX(g), g.origin.y)];
+            [cross lineToPoint:NSMakePoint(CGRectGetMidX(g), CGRectGetMaxY(g))];
+            [cross moveToPoint:NSMakePoint(g.origin.x, CGRectGetMidY(g))];
+            [cross lineToPoint:NSMakePoint(CGRectGetMaxX(g), CGRectGetMidY(g))];
+            cross.lineWidth = 1;
+            [[col colorWithAlphaComponent:0.7] setStroke];
+            [cross stroke];
+            if (g.size.width > 120 && g.size.height > 120) {
+                double fs = fmin(28, fmax(12, fmin(g.size.width, g.size.height) / 12));
+                NSColor *lc = [col colorWithAlphaComponent:0.9];
+                [self drawLabel:@"H" at:NSMakePoint(g.origin.x + g.size.width * 0.25, CGRectGetMidY(g) - fs) size:fs color:lc];
+                [self drawLabel:@"L" at:NSMakePoint(g.origin.x + g.size.width * 0.75, CGRectGetMidY(g) - fs) size:fs color:lc];
+                [self drawLabel:@"K" at:NSMakePoint(CGRectGetMidX(g) + fs, g.origin.y + g.size.height * 0.25) size:fs color:lc];
+                [self drawLabel:@"J" at:NSMakePoint(CGRectGetMidX(g) + fs, g.origin.y + g.size.height * 0.75) size:fs color:lc];
+            }
+        }
+    }
+
+    if (ov.nhints) {
+        size_t tl = strlen(ov_typed);
+        NSFont *font = [NSFont monospacedSystemFontOfSize:c->hint_font_size weight:NSFontWeightBold];
+        NSDictionary *fg = @{NSFontAttributeName: font, NSForegroundColorAttributeName: rgba(c->color_hint_fg)};
+        NSDictionary *typed = @{NSFontAttributeName: font, NSForegroundColorAttributeName: rgba(c->color_hint_typed)};
+        NSColor *bg = rgba(c->color_hint_bg);
+        for (int i = 0; i < ov.nhints; i++) {
+            const hint_t *h = &ov.hints[i];
+            if (strncmp(h->label, ov_typed, tl)) continue;
+            if (!CGRectContainsPoint(b, CGPointMake(h->x, h->y))) continue;
+            NSString *label = [[NSString stringWithUTF8String:h->label] uppercaseString];
+            NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:label attributes:fg];
+            [s setAttributes:typed range:NSMakeRange(0, MIN(tl, label.length))];
+            NSSize sz = s.size;
+            NSRect box = NSMakeRect(h->x - b.origin.x - sz.width / 2 - 5, h->y - b.origin.y - sz.height / 2 - 2,
+                                    sz.width + 10, sz.height + 4);
+            [bg setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:box xRadius:4 yRadius:4] fill];
+            [s drawAtPoint:NSMakePoint(box.origin.x + 5, box.origin.y + 2)];
+        }
+    }
+}
+@end
+
+static NSWindow *ring;
+static NSMutableArray<NSWindow *> *screen_windows;
+
+static NSWindow *make_window(NSRect frame, NSView *view)
+{
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless
+                                                backing:NSBackingStoreBuffered defer:NO];
+    w.opaque = NO;
+    w.backgroundColor = NSColor.clearColor;
+    w.hasShadow = NO;
+    w.ignoresMouseEvents = YES;
+    w.level = NSScreenSaverWindowLevel;
+    w.releasedWhenClosed = NO;
+    w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary |
+                           NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+    w.contentView = view;
+    return w;
+}
+
+static void rebuild_screen_windows(void)
+{
+    for (NSWindow *w in screen_windows) [w orderOut:nil];
+    [screen_windows removeAllObjects];
+    CGDirectDisplayID ids[16];
+    uint32_t n = 0;
+    CGGetActiveDisplayList(16, ids, &n);
+    for (uint32_t i = 0; i < n; i++) {
+        CGRect b = CGDisplayBounds(ids[i]);
+        ScreenView *v = [[ScreenView alloc] initWithFrame:NSMakeRect(0, 0, b.size.width, b.size.height)];
+        v.cgBounds = b;
+        [screen_windows addObject:make_window(to_cocoa(b), v)];
+    }
+}
+
+void plat_overlay(const overlay_t *o)
+{
+    bool big_changed = o->visible != ov.visible || o->nhints != ov.nhints || o->grid != ov.grid ||
+                       memcmp(&o->grid_rect, &ov.grid_rect, sizeof ov.grid_rect) ||
+                       strcmp(o->typed ? o->typed : "", ov_typed);
+    bool drag_changed = o->dragging != ov.dragging;
+    ov = *o;
+    snprintf(ov_typed, sizeof ov_typed, "%s", o->typed ? o->typed : "");
+    ov.typed = ov_typed;
+
+    double size = engine_config()->indicator_size;
+    if (ov.visible && ov.indicator) {
+        NSRect f = to_cocoa(CGRectMake(ov.cx - size / 2, ov.cy - size / 2, size, size));
+        if (!NSEqualSizes(ring.frame.size, f.size)) [ring setFrame:f display:NO];
+        else [ring setFrameOrigin:f.origin];
+        if (drag_changed || !ring.visible) ring.contentView.needsDisplay = YES;
+        if (!ring.visible) [ring orderFrontRegardless];
+    } else if (ring.visible) {
+        [ring orderOut:nil];
+    }
+
+    if (!big_changed) return;
+    bool show_big = ov.visible && (ov.nhints || ov.grid);
+    if (show_big && !screen_windows.count) rebuild_screen_windows();
+    for (NSWindow *w in screen_windows) {
+        if (show_big) {
+            w.contentView.needsDisplay = YES;
+            [w orderFrontRegardless];
+        } else {
+            [w orderOut:nil];
+        }
+    }
+    if (show_big) [ring orderFrontRegardless];   /* keep the ring above the hints */
+}
+
+/* ------------------------------------------------------------------ loop */
+
+static NSTimer *ticker;
+
+void plat_ticks(bool on)
+{
+    if (on && !ticker) {
+        ticker = [NSTimer timerWithTimeInterval:1.0 / 120 repeats:YES block:^(NSTimer *t) {
+            (void)t;
+            engine_tick(plat_now());
+        }];
+        [[NSRunLoop mainRunLoop] addTimer:ticker forMode:NSRunLoopCommonModes];
+    } else if (!on && ticker) {
+        [ticker invalidate];
+        ticker = nil;
+    }
+}
+
+void plat_quit(void)
+{
+    engine_shutdown();
+    exit(0);
+}
+
+static bool start_tap(bool keys_only)
+{
+    CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+                       CGEventMaskBit(kCGEventFlagsChanged);
+    tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
+                           keys_only ? kCGEventTapOptionListenOnly : kCGEventTapOptionDefault,
+                           mask, tap_cb, NULL);
+    if (!tap) return false;
+    CFRunLoopSourceRef rls = CFMachPortCreateRunLoopSource(NULL, tap, 0);
+    CFRunLoopAddSource(CFRunLoopGetMain(), rls, kCFRunLoopCommonModes);
+    CFRelease(rls);
+    CGEventTapEnable(tap, true);
+    return true;
+}
+
+static dispatch_source_t signal_source(int sig, void (^handler)(void))
+{
+    signal(sig, SIG_IGN);
+    dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)sig, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(s, handler);
+    dispatch_resume(s);
+    return s;
+}
+
+int plat_main(bool keys_only)
+{
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+
+        src = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+        CGEventSourceSetLocalEventsSuppressionInterval(src, 0);
+
+        static dispatch_source_t sigs[3];
+        sigs[0] = signal_source(SIGINT, ^{ plat_quit(); });
+        sigs[1] = signal_source(SIGTERM, ^{ plat_quit(); });
+        sigs[2] = signal_source(SIGHUP, ^{ engine_reload(); });
+
+        screen_windows = [NSMutableArray array];
+        ring = make_window(NSMakeRect(0, 0, 22, 22), [[RingView alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)]);
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                                                          object:nil queue:nil usingBlock:^(NSNotification *n) {
+            (void)n;
+            rebuild_screen_windows();
+            if (ov.visible && (ov.nhints || ov.grid))
+                for (NSWindow *w in screen_windows) {
+                    w.contentView.needsDisplay = YES;
+                    [w orderFrontRegardless];
+                }
+        }];
+
+        NSDictionary *opts = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+        bool trusted = AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
+        if (!trusted || !start_tap(keys_only)) {
+            fprintf(stderr,
+                    "i3-mouse needs the Accessibility permission.\n"
+                    "System Settings > Privacy & Security > Accessibility: turn on the app that runs\n"
+                    "i3-mouse (your terminal, or I3Mouse.app). Waiting for it...\n");
+            [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {
+                if (AXIsProcessTrusted() && start_tap(keys_only)) {
+                    [t invalidate];
+                    fprintf(stderr, "i3-mouse: permission granted, running.\n");
+                }
+            }];
+        } else if (!keys_only) {
+            fprintf(stderr, "i3-mouse: running. Press your activation key ($mod+m by default).\n");
+        }
+        [NSApp run];
+    }
+    return 0;
+}
