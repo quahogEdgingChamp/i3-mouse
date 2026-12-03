@@ -2,7 +2,9 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../src/engine.h"
 #include "../src/platform.h"
@@ -385,6 +387,166 @@ static void test_center_and_screens(void)
     CHECK(NEAR(cur_x, 1400));
 }
 
+static void test_config_get_and_edit(void)
+{
+    const char *text =
+        "set $mod Super\n"
+        "set $toggle $mod+m\n"
+        "speed           300     # speed the moment\n"
+        "color grid #4cc3bc\n"
+        "  exclude_app com.a\n"
+        "mode \"normal\" {\n"
+        "    speed 999\n"
+        "    bindsym h move left\n"
+        "}\n"
+        "exclude_app com.b\n";
+    char v[64];
+    CHECK(config_get(text, "speed", v, sizeof v) && !strcmp(v, "300"));
+    CHECK(config_get(text, "set $toggle", v, sizeof v) && !strcmp(v, "$mod+m"));
+    CHECK(config_get(text, "color grid", v, sizeof v) && !strcmp(v, "#4cc3bc"));
+    CHECK(!config_get(text, "color hint_bg", v, sizeof v));
+    CHECK(!config_get(text, "max_speed", v, sizeof v));
+
+    /* replacing keeps the comment column and leaves the mode block alone */
+    const char *one[] = {"1450"};
+    char *e = config_edit(text, "speed", one, 1);
+    CHECK(e && strstr(e, "speed           1450    # speed the moment\n"));
+    CHECK(e && strstr(e, "    speed 999\n"));
+    free(e);
+    const char *shortv[] = {"5"};
+    e = config_edit(text, "speed", shortv, 1);
+    CHECK(e && strstr(e, "speed           5       # speed the moment\n"));
+    free(e);
+
+    /* a missing key goes before the first mode block */
+    const char *ms[] = {"2000"};
+    e = config_edit(text, "max_speed", ms, 1);
+    CHECK(e && strstr(e, "max_speed 2000\nmode \"normal\""));
+    free(e);
+
+    /* lists: reuse, append after the last, drop the surplus */
+    const char *apps3[] = {"com.x", "com.y", "com.z"};
+    e = config_edit(text, "exclude_app", apps3, 3);
+    CHECK(e && strstr(e, "  exclude_app com.x\n") && strstr(e, "}\nexclude_app com.y\nexclude_app com.z\n"));
+    free(e);
+    e = config_edit(text, "exclude_app", NULL, 0);
+    CHECK(e && !strstr(e, "exclude_app"));
+    free(e);
+
+    /* every edit of the default config still parses, with the new values */
+    const char *sp[] = {"450"}, *col[] = {"#ff0000"}, *tg[] = {"Ctrl+Alt+j"}, *hc[] = {"yes"}, *ex[] = {"com.apple.Terminal"};
+    char *a = config_edit(config_default_text(), "speed", sp, 1);
+    char *b = a ? config_edit(a, "color indicator", col, 1) : NULL;
+    char *c2 = b ? config_edit(b, "set $toggle", tg, 1) : NULL;
+    char *d = c2 ? config_edit(c2, "hint_click", hc, 1) : NULL;
+    char *f = d ? config_edit(d, "exclude_app", ex, 1) : NULL;
+    config c;
+    char err[256];
+    CHECK(f && config_parse(f, &c, err, sizeof err));
+    CHECK(c.speed == 450 && c.color_indicator == 0xff0000ff && c.hint_click);
+    CHECK(c.nexclude_apps == 1 && !strcmp(c.exclude_apps[0], "com.apple.Terminal"));
+    const binding *bb = config_lookup(&c, 0, KEY_J, MOD_CTRL | MOD_ALT);
+    CHECK(bb && bb->cmds[0].type == CMD_MODE && bb->cmds[0].arg == config_mode_index(&c, "normal"));
+    bb = config_lookup(&c, config_mode_index(&c, "normal"), KEY_J, MOD_CTRL | MOD_ALT);
+    CHECK(bb && bb->cmds[0].type == CMD_MODE && bb->cmds[0].arg == 0);
+    CHECK(!config_lookup(&c, 0, KEY_M, MOD_SUPER));
+    free(a); free(b); free(c2); free(d); free(f);
+}
+
+static int events[3];
+static void on_event(int ev) { if (ev >= 0 && ev < 3) events[ev]++; }
+
+static void test_events_help_and_idle(void)
+{
+    reset(NULL);
+    memset(events, 0, sizeof events);
+    engine_set_listener(on_event);
+    tap(KEY_M, MOD_SUPER);
+    CHECK(events[ENGINE_EVENT_MODE] == 1);
+    CHECK(tap(KEY_SLASH, MOD_SHIFT));             /* ? is swallowed and asks for help */
+    CHECK(events[ENGINE_EVENT_HELP] == 1);
+    tap(KEY_ESCAPE, 0);
+    CHECK(events[ENGINE_EVENT_MODE] == 2);
+    engine_set_listener(NULL);
+
+    reset("idle_timeout 2\nbindsym Super+m mode normal\nmode \"normal\" {\nbindsym h move left\n}\n");
+    tap(KEY_M, MOD_SUPER);
+    run_for(1.5);
+    tap(KEY_H, 0);                                 /* a key restarts the clock */
+    run_for(1.5);
+    CHECK(engine_mode() == mode_named("normal"));
+    run_for(1);
+    CHECK(engine_mode() == 0);
+}
+
+static void test_hint_click(void)
+{
+    reset("hint_click yes\nhint_then default\nhint_chars ab\nhint_spacing 400\nbindsym Super+f mode hint\nmode \"hint\" {\n}\n");
+    tap(KEY_F, MOD_SUPER);
+    CHECK(last_ov.nhints == 4);
+    tap(KEY_B, 0);
+    tap(KEY_A, 0);                                 /* "ba": bottom-left */
+    CHECK(engine_mode() == 0);
+    CHECK(clicks_down[BTN_LEFT] == 1 && clicks_up[BTN_LEFT] == 1);
+    CHECK(NEAR(cur_x, 250) && NEAR(cur_y, 600));
+}
+
+static bool down_keys[KEY_COUNT];
+static bool fake_is_down(keyid k) { return down_keys[k]; }
+
+static void test_sync_keys(void)
+{
+    reset(NULL);
+    memset(down_keys, 0, sizeof down_keys);
+    tap(KEY_M, MOD_SUPER);
+    press(KEY_L, 0);                               /* l held, its key-up gets lost */
+    down_keys[KEY_L] = true;
+    run_for(0.2);
+    double x = cur_x;
+    CHECK(x > 500);
+    engine_sync_keys(fake_is_down);                /* still down: nothing changes */
+    run_for(0.2);
+    CHECK(cur_x > x);
+    down_keys[KEY_L] = false;
+    engine_sync_keys(fake_is_down);
+    x = cur_x;
+    run_for(0.3);
+    CHECK(NEAR(cur_x, x));                         /* stopped */
+    CHECK(!lift(KEY_L, 0));                        /* the late key-up is no longer swallowed */
+
+    /* a modtap: RShift stands in for j; losing its release stops the motion */
+    press(KEY_RSHIFT, MOD_SHIFT);
+    down_keys[KEY_RSHIFT] = true;
+    run_for(0.2);
+    double y = cur_y;
+    CHECK(y > 400);
+    down_keys[KEY_RSHIFT] = false;
+    engine_sync_keys(fake_is_down);
+    y = cur_y;
+    run_for(0.3);
+    CHECK(NEAR(cur_y, y));
+}
+
+static void test_config_error_falls_back(void)
+{
+    char path[] = "/tmp/i3m-test-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    const char *bad = "speed fast\n";
+    CHECK(write(fd, bad, strlen(bad)) == (ssize_t)strlen(bad));
+    close(fd);
+    char err[256];
+    CHECK(!engine_init(path, false, err, sizeof err));
+    CHECK(strstr(engine_last_error(), "line 1") != NULL);
+    CHECK(engine_config()->nmodes > 1);            /* runs on the built-in default */
+    FILE *f = fopen(path, "w");
+    fputs("speed 123\n", f);
+    fclose(f);
+    CHECK(engine_reload());
+    CHECK(engine_last_error()[0] == 0 && engine_config()->speed == 123);
+    unlink(path);
+}
+
 int main(void)
 {
     test_default_config_parses();
@@ -403,6 +565,11 @@ int main(void)
     test_grid();
     test_escape_always_exits();
     test_center_and_screens();
+    test_config_get_and_edit();
+    test_events_help_and_idle();
+    test_hint_click();
+    test_sync_keys();
+    test_config_error_falls_back();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

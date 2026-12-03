@@ -14,6 +14,8 @@
 typedef struct {
     config   cfg;
     char     path[1024];
+    bool     explicit_path;            /* -c FILE: never look elsewhere */
+    char     error[256];               /* why the config did not load, or "" */
     bool     verbose;
     int      mode;
 
@@ -25,6 +27,7 @@ typedef struct {
     unsigned mods;                     /* effective modifiers, latest event */
 
     double   last_tick;
+    double   last_key;                 /* for idle_timeout */
     double   move_t0, scroll_t0;
     bool     moving, scrolling;
     double   x, y;                     /* where we last put the cursor */
@@ -45,6 +48,10 @@ typedef struct {
 } engine;
 
 static engine E;
+static void (*listener)(int event);
+
+void engine_set_listener(void (*fn)(int event)) { listener = fn; }
+static void notify(int ev) { if (listener) listener(ev); }
 
 static void logv(const char *fmt, const char *a)
 {
@@ -107,17 +114,31 @@ static bool load(const char *path, config *out, char *err, int errlen)
     return ok;
 }
 
+static void resolve_path(void)
+{
+    if (!E.explicit_path && !engine_find_config(E.path, sizeof E.path)) E.path[0] = 0;
+}
+
 bool engine_init(const char *config_path, bool verbose, char *err, int errlen)
 {
     memset(&E, 0, sizeof E);
     E.verbose = verbose;
+    E.explicit_path = config_path != NULL;
     if (config_path) snprintf(E.path, sizeof E.path, "%s", config_path);
-    else if (!engine_find_config(E.path, sizeof E.path)) E.path[0] = 0;
+    resolve_path();
     static config c;
-    if (!load(E.path, &c, err, errlen)) return false;
+    if (load(E.path, &c, err, errlen)) {
+        E.cfg = c;
+        return true;
+    }
+    snprintf(E.error, sizeof E.error, "%s", err);
+    char e2[64];
+    load(NULL, &c, e2, sizeof e2);    /* the built-in default always parses */
     E.cfg = c;
-    return true;
+    return false;
 }
+
+const char *engine_last_error(void) { return E.error; }
 
 void engine_use_config(const config *c)
 {
@@ -246,6 +267,7 @@ static void hints_build(void)
 }
 
 static void enter_mode(int m);
+static void click(int b);
 
 static void hint_type(char ch)
 {
@@ -265,6 +287,7 @@ static void hint_type(char ch)
         logv("hint %s\n", hit->label);
         warp(x, y);
         enter_mode(E.cfg.hint_then);
+        if (E.cfg.hint_click) click(BTN_LEFT);
         return;
     }
     if (!matches) E.typed[0] = 0;   /* a key that leads nowhere starts over */
@@ -375,14 +398,16 @@ static void enter_mode(int m)
         button_up_all();
         plat_ticks(false);
         show();
+        if (old != m) notify(ENGINE_EVENT_MODE);
         return;
     }
     sync_cursor();
-    E.last_tick = plat_now();
+    E.last_tick = E.last_key = plat_now();
     if (!strcmp(E.cfg.modes[m], "hint")) hints_build();
     if (!strcmp(E.cfg.modes[m], "grid")) grid_reset();
     plat_ticks(true);
     show();
+    if (old != m) notify(ENGINE_EVENT_MODE);
 }
 
 void engine_enter_mode(int mode) { enter_mode(mode); }
@@ -395,18 +420,23 @@ void engine_shutdown(void)
 
 bool engine_reload(void)
 {
+    resolve_path();
     static config c;
     char err[256];
     if (!load(E.path, &c, err, sizeof err)) {
+        snprintf(E.error, sizeof E.error, "%s", err);
         plat_log("i3-mouse: config not reloaded: %s\n", err);
+        notify(ENGINE_EVENT_CONFIG);
         return false;
     }
+    E.error[0] = 0;
     char cur[32];
     snprintf(cur, sizeof cur, "%s", E.cfg.modes[E.mode]);
     E.cfg = c;
     int m = config_mode_index(&E.cfg, cur);
     plat_log("i3-mouse: reloaded %s\n", E.path[0] ? E.path : "built-in config");
     enter_mode(m < 0 ? MODE_DEFAULT : m);
+    notify(ENGINE_EVENT_CONFIG);
     return true;
 }
 
@@ -479,6 +509,11 @@ void engine_tick(double now)
     if (dt < 0) dt = 0;
     if (dt > 0.05) dt = 0.05;     /* a stall must not turn into a jump */
     if (E.mode == MODE_DEFAULT) return;
+    if (E.cfg.idle_timeout > 0 && !E.buttons && now - E.last_key > E.cfg.idle_timeout) {
+        logv("idle, leaving mode %s\n", E.cfg.modes[E.mode]);
+        enter_mode(MODE_DEFAULT);
+        return;
+    }
 
     /* follow the real cursor, in case the trackpad moved it */
     double rx, ry;
@@ -538,6 +573,7 @@ static void run(const binding *b, keyid key)
             break;
         }
         case CMD_RELOAD: engine_reload(); return;   /* b may point into the old config */
+        case CMD_HELP:   notify(ENGINE_EVENT_HELP); break;
         case CMD_NOP:
         case CMD_NONE: break;
         }
@@ -587,6 +623,7 @@ static bool handle(keyid key, bool down, bool repeat)
         return s;
     }
     if (repeat) return E.swallowed[key];
+    E.last_key = plat_now();
 
     const binding *b = config_lookup(&E.cfg, E.mode, key, E.mods);
     unsigned speedmods = E.cfg.fast_modifier | E.cfg.slow_modifier;
@@ -638,4 +675,38 @@ bool engine_key(keyid key, unsigned mods, bool down, bool repeat)
     }
     E.mods = effective_mods(mods);
     return handle(key, down, repeat);
+}
+
+/* ---------------------------------------------------------------- lost key-ups */
+
+static unsigned held_mod_bits(void)
+{
+    unsigned m = 0;
+    for (int k = KEY_LSHIFT; k <= KEY_RSUPER; k++)
+        if (E.modheld[k]) m |= key_modifier_bit((keyid)k);
+    return m;
+}
+
+static bool aliased(keyid k)
+{
+    for (int m = KEY_LSHIFT; m <= KEY_RSUPER; m++)
+        if (E.alias_on[m] && modtap_for((keyid)m) == k) return true;
+    return false;
+}
+
+void engine_sync_keys(bool (*is_down)(keyid key))
+{
+    for (int k = KEY_LSHIFT; k <= KEY_RSUPER; k++)
+        if (E.modheld[k] && !is_down((keyid)k)) {
+            unsigned rest = 0;         /* the other modifiers still held */
+            for (int o = KEY_LSHIFT; o <= KEY_RSUPER; o++)
+                if (o != k && E.modheld[o]) rest |= key_modifier_bit((keyid)o);
+            engine_key((keyid)k, rest, false, false);
+        }
+    for (int k = KEY_NONE + 1; k < KEY_COUNT; k++) {
+        if (key_is_modifier((keyid)k) || (!E.nheld[k] && !E.swallowed[k])) continue;
+        if (aliased((keyid)k) || is_down((keyid)k)) continue;
+        E.mods = effective_mods(held_mod_bits());
+        handle((keyid)k, false, false);
+    }
 }
