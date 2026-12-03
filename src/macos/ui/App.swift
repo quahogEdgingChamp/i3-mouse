@@ -31,6 +31,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         model.store.watch()
         StatusItem.shared.update()
         migrateOldInstall()
+        offerLoginItem()
         if !model.trusted || !UserDefaults.standard.bool(forKey: "onboarded") {
             DispatchQueue.main.async { Windows.shared.show(.welcome) }
         }
@@ -68,6 +69,16 @@ final class AppController: NSObject, NSApplicationDelegate {
         model.store.flush()
         engine_shutdown()
         return .terminateNow
+    }
+
+    /// A menu bar utility is expected to be there after a restart: the first time
+    /// the installed app runs, it adds itself to Login Items (the welcome window
+    /// and Settings can take it out again). Builds run from elsewhere don't.
+    private func offerLoginItem() {
+        let d = UserDefaults.standard
+        guard !d.bool(forKey: "loginItemOffered"), Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
+        d.set(true, forKey: "loginItemOffered")
+        if !model.launchAtLogin { model.launchAtLogin = true }
     }
 
     /// 0.1 started at login through a LaunchAgent; the app is a login item now.
