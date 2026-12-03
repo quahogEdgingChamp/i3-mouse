@@ -340,6 +340,8 @@ static void parse_setting(parser *p, char *name, char *rest)
         strcpy(c->exclude_apps[c->nexclude_apps++], val);
     } else if (!strcmp(name, "hint_chars")) {
         val = unquote(val);
+        /* typed keys arrive lower-case, so "ASDF" must mean "asdf" */
+        for (char *q = val; *q; q++) *q = (char)tolower((unsigned char)*q);
         size_t n = strlen(val);
         if (n < 2 || n >= sizeof c->hint_chars) { fail(p, "hint_chars: need 2 to %zu characters", sizeof c->hint_chars - 1); return; }
         for (size_t i = 0; i < n; i++) {

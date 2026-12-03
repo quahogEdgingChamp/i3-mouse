@@ -115,18 +115,18 @@ private struct TryCard: View {
         StepCard(number: 2, title: "Try it", done: false) {
             VStack(alignment: .leading, spacing: 7) {
                 step([toggle], "mouse mode: a ring circles the pointer")
-                step(["H", "J", "K", "L"], "move it; hold F for faster, D for slower")
+                step(["H", "J", "K", "L"], "move it; hold \(Keys.modGlyphs(model.values.fastModifier)) for faster, \(Keys.modGlyphs(model.values.slowModifier)) for slower")
                 step(["Space"], "click; F shows labels to jump anywhere")
                 step(["?"], "every key of the mode you are in")
                 step(["esc"], "back to typing")
             }
-            .opacity(model.trusted ? 1 : 0.5)
+            .opacity(model.trusted ? 1 : 0.72)
         }
     }
 
     private func step(_ keys: [String], _ text: String) -> some View {
         HStack(spacing: 8) {
-            KeyCaps(keys: keys).frame(minWidth: 96, alignment: .leading)
+            KeyCaps(keys: keys).frame(minWidth: 124, alignment: .leading)
             Text(text).font(.callout).foregroundStyle(.secondary)
         }
     }

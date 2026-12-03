@@ -17,6 +17,7 @@ final class SettingsState {
 
     // Hints
     var hintDraft = ""
+    var hintDraftBase = ""              // the value when editing began
 
     // Keys
     var keysMode = "normal"
@@ -205,7 +206,9 @@ struct HintLabel: View {
 
 // MARK: - Window events
 
-/// Calls `onClose` when the window this view is in closes.
+/// Calls `onClose` when the window this view is in closes or stops being the key
+/// window, or the app stops being active: a recorder or key viewer must never
+/// keep listening behind the user's back.
 struct WindowCloseWatcher: NSViewRepresentable {
     let onClose: () -> Void
 
@@ -214,7 +217,7 @@ struct WindowCloseWatcher: NSViewRepresentable {
 
     final class WatcherView: NSView {
         private let onClose: () -> Void
-        private var token: NSObjectProtocol?
+        private var tokens: [NSObjectProtocol] = []
 
         init(_ onClose: @escaping () -> Void) {
             self.onClose = onClose
@@ -223,13 +226,17 @@ struct WindowCloseWatcher: NSViewRepresentable {
         required init?(coder: NSCoder) { fatalError() }
 
         override func viewDidMoveToWindow() {
-            if let token { NotificationCenter.default.removeObserver(token) }
-            token = nil
+            tokens.forEach(NotificationCenter.default.removeObserver)
+            tokens = []
             guard let window else { return }
-            token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
-                                                           queue: .main) { [weak self] _ in self?.onClose() }
+            let nc = NotificationCenter.default
+            for (name, object) in [(NSWindow.willCloseNotification, window as AnyObject?),
+                                   (NSWindow.didResignKeyNotification, window as AnyObject?),
+                                   (NSApplication.didResignActiveNotification, nil)] {
+                tokens.append(nc.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in self?.onClose() })
+            }
         }
 
-        deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
     }
 }

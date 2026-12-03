@@ -26,6 +26,7 @@ struct SettingsView: View {
             // a recording or the key viewer belongs to the pane that started it
             KeyCapture.shared.stop()
             SettingsState.shared.shortcutMessage = ""
+            model.writeError = ""
         }
     }
 

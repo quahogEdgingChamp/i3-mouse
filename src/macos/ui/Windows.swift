@@ -117,6 +117,7 @@ final class Windows: NSObject, NSWindowDelegate {
             if kind == .settings {
                 AppModel.shared.store.flush()
                 KeyCapture.shared.stop()      // never leave the recorder or key viewer listening
+                SettingsState.shared.shortcutMessage = ""
             }
         }
         DispatchQueue.main.async {
