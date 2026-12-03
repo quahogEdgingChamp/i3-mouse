@@ -37,6 +37,14 @@ notes=$(awk -v v="$version" '
     /^## / { if (found) exit; if (index($0, "[" v "]") || index($0, " " v)) { found = 1; next } }
     found { print }' CHANGELOG.md)
 [ -n "$notes" ] || notes="i3-mouse $version"
+notes="$notes
+
+### Install
+Open the DMG and drag **i3-mouse** to **Applications**, then open it from Spotlight.
+The app is not notarized by Apple, so the first time macOS may refuse to open it:
+go to **System Settings › Privacy & Security** and click **Open Anyway** (or run
+\`xattr -dr com.apple.quarantine /Applications/i3-mouse.app\`). The welcome
+window then asks for the Accessibility permission. macOS 14 or later, Apple silicon."
 
 git push -q origin "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD)"
 git tag -f "$tag" >/dev/null
