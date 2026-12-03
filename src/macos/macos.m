@@ -1,17 +1,28 @@
 /* macOS backend: a Quartz event tap reads the keyboard, synthetic Quartz events
- * move and click, and borderless transparent windows draw the overlay.
+ * move and click, and borderless transparent windows draw the overlay. It also
+ * keeps the tap healthy (permission changes, Secure Input, sleep, lock screen)
+ * and offers the user interface in ui/ the services listed in app.h.
  * Needs the Accessibility permission (System Settings > Privacy & Security; the
  * list is named "Device Control and Data Access" since macOS 27). */
 #import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
+#import <IOKit/IOKitLib.h>
 #import <QuartzCore/QuartzCore.h>
 
+#include <fcntl.h>
+#include <notify.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "../engine.h"
 #include "../platform.h"
+#include "../version.h"
+#include "app.h"
 
 /* ------------------------------------------------------------------ keys */
 
@@ -43,6 +54,16 @@ static keyid map_key(int code)
     for (size_t i = 0; i < sizeof KEYMAP / sizeof KEYMAP[0]; i++)
         if (KEYMAP[i].code == code) return KEYMAP[i].key;
     return KEY_NONE;
+}
+
+/* Is the physical key down right now? Asks the HID system, not our event stream,
+ * so it is right even when a key-up never reached the tap. */
+static bool key_is_down(keyid k)
+{
+    for (size_t i = 0; i < sizeof KEYMAP / sizeof KEYMAP[0]; i++)
+        if (KEYMAP[i].key == k && CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, (CGKeyCode)KEYMAP[i].code))
+            return true;
+    return false;
 }
 
 /* Device-dependent modifier bits (IOKit NX_DEVICE*KEYMASK): tell left from right. */
@@ -93,13 +114,25 @@ static CGEventFlags flags_from_mods(unsigned m)
 }
 
 static CFMachPortRef tap;
+static CFRunLoopSourceRef tap_source;
 static bool modstate[KEY_COUNT];
+
+static bool paused;
+static bool front_excluded;
+static app_key_fn capture_fn;
+static bool capture_swallow;
+
+static void leave_modes(void)
+{
+    if (engine_mode() != MODE_DEFAULT) engine_enter_mode(MODE_DEFAULT);
+}
 
 static CGEventRef tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef ev, void *ctx)
 {
     (void)proxy; (void)ctx;
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         if (tap) CGEventTapEnable(tap, true);
+        leave_modes();                 /* keys may have slipped past while it was off */
         return ev;
     }
     if (type != kCGEventKeyDown && type != kCGEventKeyUp && type != kCGEventFlagsChanged) return ev;
@@ -116,11 +149,18 @@ static CGEventRef tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef ev,
         if (!(flags & 0x207f)) down = (flags & generic_mask(k)) != 0;
         if (down == modstate[k]) return ev;
         modstate[k] = down;
+        if (capture_fn) { capture_fn(k, mods, down, code); return ev; }
+        if (paused) return ev;
         input_key(k, mods, down, false, code);
         return ev;
     }
     bool down = type == kCGEventKeyDown;
     bool repeat = CGEventGetIntegerValueField(ev, kCGKeyboardEventAutorepeat) != 0;
+    if (capture_fn) {
+        if (!repeat) capture_fn(k, mods, down, code);
+        return capture_swallow ? NULL : ev;
+    }
+    if (paused || (front_excluded && engine_mode() == MODE_DEFAULT)) return ev;
     return input_key(k, mods, down, repeat, code) ? NULL : ev;
 }
 
@@ -413,8 +453,10 @@ static NSTimer *ticker;
 void plat_ticks(bool on)
 {
     if (on && !ticker) {
+        static unsigned n;
         ticker = [NSTimer timerWithTimeInterval:1.0 / 120 repeats:YES block:^(NSTimer *t) {
             (void)t;
+            if (++n % 12 == 0) engine_sync_keys(key_is_down);   /* ~10 times a second */
             engine_tick(plat_now());
         }];
         [[NSRunLoop mainRunLoop] addTimer:ticker forMode:NSRunLoopCommonModes];
@@ -430,20 +472,187 @@ void plat_quit(void)
     exit(0);
 }
 
-static bool start_tap(bool keys_only)
+/* ------------------------------------------------------------------ the tap */
+
+static bool keys_only_mode;
+
+static bool start_tap(void)
 {
+    if (tap) return true;
     CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
                        CGEventMaskBit(kCGEventFlagsChanged);
     tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
-                           keys_only ? kCGEventTapOptionListenOnly : kCGEventTapOptionDefault,
+                           keys_only_mode ? kCGEventTapOptionListenOnly : kCGEventTapOptionDefault,
                            mask, tap_cb, NULL);
     if (!tap) return false;
-    CFRunLoopSourceRef rls = CFMachPortCreateRunLoopSource(NULL, tap, 0);
-    CFRunLoopAddSource(CFRunLoopGetMain(), rls, kCFRunLoopCommonModes);
-    CFRelease(rls);
+    tap_source = CFMachPortCreateRunLoopSource(NULL, tap, 0);
+    CFRunLoopAddSource(CFRunLoopGetMain(), tap_source, kCFRunLoopCommonModes);
     CGEventTapEnable(tap, true);
     return true;
 }
+
+/* Removing the tap at once matters: an active tap left behind after the
+ * permission is revoked can stall all input (Apple forums thread 844416). */
+static void stop_tap(void)
+{
+    if (!tap) return;
+    leave_modes();
+    CGEventTapEnable(tap, false);
+    CFRunLoopRemoveSource(CFRunLoopGetMain(), tap_source, kCFRunLoopCommonModes);
+    CFMachPortInvalidate(tap);
+    CFRelease(tap_source);
+    CFRelease(tap);
+    tap = NULL;
+    tap_source = NULL;
+}
+
+/* Modifier state from the hardware, after a stretch in which we saw no events. */
+static void resync_keys(void)
+{
+    for (int k = KEY_LSHIFT; k <= KEY_RSUPER; k++) modstate[k] = key_is_down((keyid)k);
+    engine_sync_keys(key_is_down);
+}
+
+static void revive_tap(void)
+{
+    if (tap && !CGEventTapIsEnabled(tap)) CGEventTapEnable(tap, true);
+    resync_keys();
+}
+
+static void ui(int event)
+{
+    if (!keys_only_mode && !app_selftest) ui_event(event);
+}
+
+static bool was_trusted;
+static void selftest_next_later(void);
+
+/* The permission can come and go at any time: start or drop the tap to match. */
+static void check_permission(void)
+{
+    bool granted = AXIsProcessTrusted();
+    if (granted) start_tap();
+    else stop_tap();
+    bool now = tap != NULL;
+    if (now == was_trusted) return;
+    was_trusted = now;
+    plat_log(now ? "i3-mouse: permission granted, running.\n" : "i3-mouse: no Accessibility permission, keys pass through.\n");
+    if (now && app_selftest) selftest_next_later();
+    ui(APP_EVENT_PERMISSION);
+}
+
+bool app_trusted(void) { return tap != NULL; }
+
+void app_open_permission_pane(void)
+{
+    NSURL *u = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility"];
+    if (![[NSWorkspace sharedWorkspace] openURL:u])
+        [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+}
+
+void app_request_permission(void)
+{
+    /* the system prompt adds us to the list (switched off); it shows only once */
+    NSDictionary *opts = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+    if (!AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts)) app_open_permission_pane();
+    check_permission();
+}
+
+/* ------------------------------------------------------------------ Secure Input */
+
+static bool secure_on;
+static char secure_owner[128];
+
+static int secure_input_pid(void)
+{
+    int pid = 0;
+    io_registry_entry_t root = IORegistryGetRootEntry(kIOMainPortDefault);
+    if (!root) return 0;
+    CFTypeRef users = IORegistryEntryCreateCFProperty(root, CFSTR("IOConsoleUsers"), kCFAllocatorDefault, 0);
+    IOObjectRelease(root);
+    if (users && CFGetTypeID(users) == CFArrayGetTypeID()) {
+        for (CFIndex i = 0; i < CFArrayGetCount(users) && !pid; i++) {
+            CFDictionaryRef d = CFArrayGetValueAtIndex(users, i);
+            if (CFGetTypeID(d) != CFDictionaryGetTypeID()) continue;
+            CFNumberRef n = CFDictionaryGetValue(d, CFSTR("kCGSSessionSecureInputPID"));
+            if (n && CFGetTypeID(n) == CFNumberGetTypeID()) CFNumberGetValue(n, kCFNumberIntType, &pid);
+        }
+    }
+    if (users) CFRelease(users);
+    return pid;
+}
+
+static void check_secure_input(void)
+{
+    bool on = IsSecureEventInputEnabled();
+    if (on == secure_on) return;
+    secure_on = on;
+    secure_owner[0] = 0;
+    if (on) {
+        int pid = secure_input_pid();
+        NSRunningApplication *a = pid > 0 ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
+        if (a.localizedName) snprintf(secure_owner, sizeof secure_owner, "%s", a.localizedName.UTF8String);
+        leave_modes();                 /* no keys will reach us to leave it otherwise */
+        plat_log("i3-mouse: Secure Input is on%s%s; keys can't reach i3-mouse\n",
+                 secure_owner[0] ? ", held by " : "", secure_owner);
+    } else {
+        resync_keys();
+    }
+    ui(APP_EVENT_SECURE_INPUT);
+}
+
+bool app_secure_input(void) { return secure_on; }
+const char *app_secure_input_owner(void) { return secure_owner; }
+
+/* ------------------------------------------------------------------ apps, pause */
+
+static char front_id[256];
+
+static void update_front_excluded(void)
+{
+    const config *c = engine_config();
+    bool ex = false;
+    for (int i = 0; i < c->nexclude_apps && front_id[0]; i++)
+        if (!strcasecmp(c->exclude_apps[i], front_id)) ex = true;
+    front_excluded = ex;
+    if (ex) leave_modes();
+}
+
+const char *app_front_app(void) { return front_id; }
+bool app_front_excluded(void) { return front_excluded; }
+
+bool app_paused(void) { return paused; }
+
+void app_set_paused(bool p)
+{
+    if (p == paused) return;
+    paused = p;
+    if (p) leave_modes();
+    else resync_keys();
+    plat_log(p ? "i3-mouse: paused\n" : "i3-mouse: resumed\n");
+    ui(APP_EVENT_PAUSED);
+}
+
+void app_enter_mode(const char *name)
+{
+    int m = config_mode_index(engine_config(), name);
+    if (paused) app_set_paused(false);
+    engine_enter_mode(m < 0 ? MODE_DEFAULT : m);
+}
+
+void app_capture_keys(app_key_fn fn, bool swallow)
+{
+    if (fn) leave_modes();
+    capture_fn = fn;
+    capture_swallow = swallow;
+    if (!fn) resync_keys();
+}
+
+const char *app_version(void) { return I3M_VERSION; }
+
+void app_quit(void) { plat_quit(); }
+
+/* ------------------------------------------------------------------ startup */
 
 static void selftest_next(void)
 {
@@ -456,6 +665,11 @@ static void selftest_next(void)
                    ^{ selftest_next(); });
 }
 
+static void selftest_next_later(void)
+{
+    dispatch_async(dispatch_get_main_queue(), ^{ selftest_next(); });
+}
+
 static dispatch_source_t signal_source(int sig, void (^handler)(void))
 {
     signal(sig, SIG_IGN);
@@ -465,9 +679,63 @@ static dispatch_source_t signal_source(int sig, void (^handler)(void))
     return s;
 }
 
+/* stderr goes to ~/Library/Logs/i3-mouse.log when nobody is watching it. */
+static void log_to_file(void)
+{
+    if (isatty(STDERR_FILENO)) return;
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *path = [dir stringByAppendingPathComponent:@"i3-mouse.log"];
+    struct stat st;
+    if (stat(path.fileSystemRepresentation, &st) == 0 && st.st_size > 1024 * 1024) {
+        NSString *old = [path stringByAppendingString:@".1"];
+        rename(path.fileSystemRepresentation, old.fileSystemRepresentation);
+    }
+    if (freopen(path.fileSystemRepresentation, "a", stderr)) setvbuf(stderr, NULL, _IOLBF, 0);
+    time_t t = time(NULL);
+    char when[64];
+    strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", localtime(&t));
+    fprintf(stderr, "---- i3-mouse %s started %s\n", I3M_VERSION, when);
+}
+
+#define REOPEN_NOTE @"local.i3mouse.reopen"
+
+/* One copy at a time: a second launch asks the first to show itself, then exits. */
+static bool claim_single_instance(void)
+{
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *path = [dir stringByAppendingPathComponent:@"local.i3mouse.lock"];
+    int fd = open(path.fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0) return true;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;   /* held until we exit */
+    close(fd);
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:REOPEN_NOTE object:nil userInfo:nil
+                                                       deliverImmediately:YES];
+    return false;
+}
+
+static void on_engine_event(int event)
+{
+    if (event == ENGINE_EVENT_CONFIG) update_front_excluded();
+    ui(event);
+}
+
+static void observe(NSNotificationCenter *nc, NSNotificationName name, void (^block)(NSNotification *))
+{
+    [nc addObserverForName:name object:nil queue:[NSOperationQueue mainQueue] usingBlock:block];
+}
+
 int plat_main(bool keys_only)
 {
     @autoreleasepool {
+        keys_only_mode = keys_only;
+        if (!keys_only && !app_selftest && !claim_single_instance()) {
+            fprintf(stderr, "i3-mouse is already running; showing it.\n");
+            return 0;
+        }
+        if (!keys_only) log_to_file();
+
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 
@@ -481,8 +749,9 @@ int plat_main(bool keys_only)
 
         screen_windows = [NSMutableArray array];
         ring = make_window(NSMakeRect(0, 0, 22, 22), [[RingView alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)]);
-        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
-                                                          object:nil queue:nil usingBlock:^(NSNotification *n) {
+
+        NSNotificationCenter *ws = [[NSWorkspace sharedWorkspace] notificationCenter];
+        observe([NSNotificationCenter defaultCenter], NSApplicationDidChangeScreenParametersNotification, ^(NSNotification *n) {
             (void)n;
             rebuild_screen_windows();
             if (ov.visible && (ov.nhints || ov.grid))
@@ -490,28 +759,74 @@ int plat_main(bool keys_only)
                     w.contentView.needsDisplay = YES;
                     [w orderFrontRegardless];
                 }
+        });
+        if (!keys_only) {
+            engine_set_listener(on_engine_event);
+
+            /* sleep, lock and wake: leave modes before, revive the tap after (AltTab does the same) */
+            void (^sleepy)(NSNotification *) = ^(NSNotification *n) { (void)n; leave_modes(); };
+            void (^awake)(NSNotification *) = ^(NSNotification *n) {
+                (void)n;
+                revive_tap();
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ revive_tap(); });
+            };
+            observe(ws, NSWorkspaceWillSleepNotification, sleepy);
+            observe(ws, NSWorkspaceScreensDidSleepNotification, sleepy);
+            observe(ws, NSWorkspaceSessionDidResignActiveNotification, sleepy);
+            observe(ws, NSWorkspaceDidWakeNotification, awake);
+            observe(ws, NSWorkspaceScreensDidWakeNotification, awake);
+            observe(ws, NSWorkspaceSessionDidBecomeActiveNotification, awake);
+            NSDistributedNotificationCenter *dn = [NSDistributedNotificationCenter defaultCenter];
+            [dn addObserverForName:@"com.apple.screenIsLocked" object:nil queue:[NSOperationQueue mainQueue] usingBlock:sleepy];
+            [dn addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:[NSOperationQueue mainQueue] usingBlock:awake];
+            [dn addObserverForName:REOPEN_NOTE object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+                (void)n;
+                ui(APP_EVENT_REOPEN);
+            }];
+
+            observe(ws, NSWorkspaceDidActivateApplicationNotification, ^(NSNotification *n) {
+                NSRunningApplication *a = n.userInfo[NSWorkspaceApplicationKey];
+                snprintf(front_id, sizeof front_id, "%s", a.bundleIdentifier.UTF8String ?: "");
+                update_front_excluded();
+            });
+            NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+            snprintf(front_id, sizeof front_id, "%s", front.bundleIdentifier.UTF8String ?: "");
+            update_front_excluded();
+        }
+
+        /* the permission: a TCC change notification reacts within milliseconds, the
+         * timer catches anything it misses; Secure Input has no notification */
+        static int tcc_token;
+        notify_register_dispatch("com.apple.tcc.access.changed", &tcc_token, dispatch_get_main_queue(), ^(int t) {
+            (void)t;
+            check_permission();
+        });
+        [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {
+            (void)t;
+            check_permission();
+            if (!keys_only) check_secure_input();
+            if (tap && !CGEventTapIsEnabled(tap)) CGEventTapEnable(tap, true);
         }];
 
-        NSDictionary *opts = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
-        bool trusted = AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
-        if (!trusted || !start_tap(keys_only)) {
+        if (!keys_only && !app_selftest) ui_start();
+
+        if (AXIsProcessTrusted()) {
+            check_permission();
+            if (!keys_only && !app_selftest)
+                fprintf(stderr, "i3-mouse: running. Press your activation key ($mod+m by default).\n");
+        } else {
+            if (keys_only || app_selftest) {
+                NSDictionary *opts = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+                AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts);
+            }
             fprintf(stderr,
                     "i3-mouse needs the Accessibility permission.\n"
                     "System Settings > Privacy & Security > Accessibility (named \"Device Control and\n"
                     "Data Access\" since macOS 27): turn on the app that runs\n"
-                    "i3-mouse (your terminal, or I3Mouse.app). Waiting for it...\n");
-            [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {
-                if (AXIsProcessTrusted() && start_tap(keys_only)) {
-                    [t invalidate];
-                    fprintf(stderr, "i3-mouse: permission granted, running.\n");
-                    if (app_selftest) selftest_next();
-                }
-            }];
-        } else if (app_selftest) {
-            selftest_next();
-        } else if (!keys_only) {
-            fprintf(stderr, "i3-mouse: running. Press your activation key ($mod+m by default).\n");
+                    "i3-mouse (your terminal, or i3-mouse.app). Waiting for it...\n");
+            check_permission();
         }
+        if (!keys_only) check_secure_input();
         [NSApp run];
     }
     return 0;

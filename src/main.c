@@ -5,8 +5,12 @@
 
 #include "engine.h"
 #include "platform.h"
+#include "version.h"
 
-#define VERSION "0.1.0"
+#ifdef __APPLE__
+void ui_render(const char *dir);   /* src/macos/ui */
+void ui_doctor(void);
+#endif
 
 static bool keys_only;
 
@@ -43,6 +47,10 @@ static void usage(FILE *f)
         "       i3-mouse --keys            print the keys you press (Ctrl+C to stop)\n"
         "       i3-mouse --print-config    print the built-in config\n"
         "       i3-mouse --selftest        move the cursor through every mode and check it\n"
+#ifdef __APPLE__
+        "       i3-mouse --doctor          print what the app sees: permission, Secure Input, config\n"
+        "       i3-mouse --render-ui DIR   save the windows as PNG files into DIR\n"
+#endif
         "\n"
         "Config: $I3MOUSE_CONFIG, $XDG_CONFIG_HOME/i3-mouse/config or\n"
         "~/.config/i3-mouse/config; otherwise the built-in one.\n");
@@ -65,8 +73,8 @@ static int check(void)
 
 int main(int argc, char **argv)
 {
-    const char *config_path = NULL;
-    bool verbose = false, do_check = false;
+    const char *config_path = NULL, *render_dir = NULL;
+    bool verbose = false, do_check = false, doctor = false;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if ((!strcmp(a, "-c") || !strcmp(a, "--config")) && i + 1 < argc) config_path = argv[++i];
@@ -74,8 +82,12 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--keys")) keys_only = true;
         else if (!strcmp(a, "--check")) do_check = true;
         else if (!strcmp(a, "--selftest")) app_selftest = true;
+#ifdef __APPLE__
+        else if (!strcmp(a, "--doctor")) doctor = true;
+        else if (!strcmp(a, "--render-ui") && i + 1 < argc) render_dir = argv[++i];
+#endif
         else if (!strcmp(a, "--print-config")) { fputs(config_default_text(), stdout); return 0; }
-        else if (!strcmp(a, "--version")) { puts("i3-mouse " VERSION); return 0; }
+        else if (!strcmp(a, "--version")) { puts("i3-mouse " I3M_VERSION); return 0; }
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
         else { usage(stderr); return 2; }
     }
@@ -93,6 +105,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "i3-mouse: using the built-in config until the file is fixed\n");
     }
     if (do_check) return check();
+#ifdef __APPLE__
+    if (doctor) { ui_doctor(); return 0; }
+    if (render_dir) { ui_render(render_dir); return 0; }
+#else
+    (void)doctor; (void)render_dir;
+#endif
     if (verbose) fprintf(stderr, "i3-mouse: config %s\n", engine_config_path()[0] ? engine_config_path() : "built-in");
     return plat_main(false);
 }
