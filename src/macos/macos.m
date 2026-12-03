@@ -1,6 +1,7 @@
 /* macOS backend: a Quartz event tap reads the keyboard, synthetic Quartz events
  * move and click, and borderless transparent windows draw the overlay.
- * Needs the Accessibility permission (System Settings > Privacy & Security). */
+ * Needs the Accessibility permission (System Settings > Privacy & Security; the
+ * list is named "Device Control and Data Access" since macOS 27). */
 #import <ApplicationServices/ApplicationServices.h>
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
@@ -496,7 +497,8 @@ int plat_main(bool keys_only)
         if (!trusted || !start_tap(keys_only)) {
             fprintf(stderr,
                     "i3-mouse needs the Accessibility permission.\n"
-                    "System Settings > Privacy & Security > Accessibility: turn on the app that runs\n"
+                    "System Settings > Privacy & Security > Accessibility (named \"Device Control and\n"
+                    "Data Access\" since macOS 27): turn on the app that runs\n"
                     "i3-mouse (your terminal, or I3Mouse.app). Waiting for it...\n");
             [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) {
                 if (AXIsProcessTrusted() && start_tap(keys_only)) {

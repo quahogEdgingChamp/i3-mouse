@@ -74,7 +74,7 @@ install: app
 	sed -e 's|@APP@|$(APPDIR)/I3Mouse.app|' -e 's|@LOG@|$(HOME)/Library/Logs/i3-mouse.log|' \
 	    packaging/macos/local.i3mouse.plist > "$(AGENT)"
 	launchctl bootstrap gui/$$(id -u) "$(AGENT)"
-	@echo "Installed. Grant Accessibility to I3Mouse when macOS asks, then press Cmd+M."
+	@echo "Installed. Turn I3Mouse on in Privacy & Security > Accessibility (Device Control and Data Access on macOS 27+), then press Cmd+M."
 
 uninstall:
 	-launchctl bootout gui/$$(id -u)/local.i3mouse 2>/dev/null

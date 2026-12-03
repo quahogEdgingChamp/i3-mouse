@@ -21,7 +21,8 @@ make install    # builds I3Mouse.app into ~/Applications and starts it at login
 ```
 
 macOS then asks for the **Accessibility** permission (System Settings → Privacy &
-Security → Accessibility → I3Mouse). Turn it on. i3-mouse notices within a second; no
+Security → Accessibility → I3Mouse; on macOS 27 and later the list is called **Device
+Control and Data Access**). Turn it on. i3-mouse notices within a second; no
 restart needed. Logs go to `~/Library/Logs/i3-mouse.log`. `make uninstall` removes it.
 
 To try it without installing, run `./build/i3-mouse -v` from a terminal. The terminal
