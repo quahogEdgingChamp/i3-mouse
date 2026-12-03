@@ -89,7 +89,10 @@ app: build/i3-mouse build/AppIcon.icns packaging/macos/Info.plist
 	@codesign -d -r- $(APP) 2>&1 | sed -n 's/^designated => /signed: /p'
 
 install: app
-	@# 0.1 ran from ~/Applications through a LaunchAgent
+	@# 0.1 ran from ~/Applications through a LaunchAgent, signed ad hoc: its
+	@# permission entry can't match the new signature, so clear it once
+	@if [ -e "$(HOME)/Applications/I3Mouse.app" ] || [ -e "$(HOME)/Library/LaunchAgents/local.i3mouse.plist" ]; then \
+	    tccutil reset Accessibility local.i3mouse; fi
 	-launchctl bootout gui/$$(id -u)/local.i3mouse 2>/dev/null
 	rm -f "$(HOME)/Library/LaunchAgents/local.i3mouse.plist"
 	rm -rf "$(HOME)/Applications/I3Mouse.app"
