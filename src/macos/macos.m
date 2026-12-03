@@ -56,12 +56,14 @@ static keyid map_key(int code)
     return KEY_NONE;
 }
 
-/* Is the physical key down right now? Asks the HID system, not our event stream,
- * so it is right even when a key-up never reached the tap. */
+/* Is the key down right now? Asks the session's key state, not our event
+ * stream, so it is right even when a key-up never reached the tap. The combined
+ * state also counts keys that remappers post as events. */
 static bool key_is_down(keyid k)
 {
     for (size_t i = 0; i < sizeof KEYMAP / sizeof KEYMAP[0]; i++)
-        if (KEYMAP[i].key == k && CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, (CGKeyCode)KEYMAP[i].code))
+        if (KEYMAP[i].key == k &&
+            CGEventSourceKeyState(kCGEventSourceStateCombinedSessionState, (CGKeyCode)KEYMAP[i].code))
             return true;
     return false;
 }
@@ -456,7 +458,8 @@ void plat_ticks(bool on)
         static unsigned n;
         ticker = [NSTimer timerWithTimeInterval:1.0 / 120 repeats:YES block:^(NSTimer *t) {
             (void)t;
-            if (++n % 12 == 0) engine_sync_keys(key_is_down);   /* ~10 times a second */
+            /* ~10 times a second; the selftest's keys are not real keys */
+            if (++n % 12 == 0 && !app_selftest) engine_sync_keys(key_is_down);
             engine_tick(plat_now());
         }];
         [[NSRunLoop mainRunLoop] addTimer:ticker forMode:NSRunLoopCommonModes];
@@ -509,6 +512,7 @@ static void stop_tap(void)
 /* Modifier state from the hardware, after a stretch in which we saw no events. */
 static void resync_keys(void)
 {
+    if (app_selftest) return;
     for (int k = KEY_LSHIFT; k <= KEY_RSUPER; k++) modstate[k] = key_is_down((keyid)k);
     engine_sync_keys(key_is_down);
 }
@@ -681,10 +685,11 @@ static dispatch_source_t signal_source(int sig, void (^handler)(void))
     return s;
 }
 
-/* stderr goes to ~/Library/Logs/i3-mouse.log when nobody is watching it. */
+/* stderr goes to ~/Library/Logs/i3-mouse.log when the app was opened from
+ * Finder, Spotlight or at login (launchd is the parent), not from a shell. */
 static void log_to_file(void)
 {
-    if (isatty(STDERR_FILENO)) return;
+    if (isatty(STDERR_FILENO) || getppid() != 1) return;
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs"];
     [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *path = [dir stringByAppendingPathComponent:@"i3-mouse.log"];
