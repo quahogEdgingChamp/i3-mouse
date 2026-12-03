@@ -14,10 +14,15 @@ static int step, fails;
 static double start_x, start_y, cx, cy;
 static prect scr;
 
+static double last_x, last_y;   /* where the cursor was at this step */
+
 static void check(bool ok, const char *what)
 {
     plat_log("  %s  %s\n", ok ? "ok  " : "FAIL", what);
-    if (!ok) fails++;
+    if (!ok) {
+        plat_log("        the cursor is at %.0f,%.0f\n", last_x, last_y);
+        fails++;
+    }
 }
 
 static void key(keyid k, unsigned mods)
@@ -39,6 +44,8 @@ double selftest_step(void)
 {
     double x, y;
     plat_cursor(&x, &y);
+    last_x = x;
+    last_y = y;
     switch (step++) {
     case 0:
         start_x = x;
