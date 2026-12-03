@@ -163,7 +163,7 @@ private struct GridPage: View {
                 Step(number: 2, title: "Keep a half", keys: ["H", "J", "K", "L"],
                      text: "**H** keeps the left half, **L** the right, **K** the top and **J** the bottom.")
                 Step(number: 3, title: "Click", keys: ["Space", "↩"],
-                     text: "Eight presses or so bring you close enough to click most buttons. **↩** clicks and goes back to typing.")
+                     text: "About ten presses bring a whole display down to the size of a button. **↩** clicks and goes back to typing; **G** goes back to mouse mode for a last nudge.")
             }
         }
 
