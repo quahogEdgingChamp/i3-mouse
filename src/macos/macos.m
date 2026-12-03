@@ -519,9 +519,11 @@ static void revive_tap(void)
     resync_keys();
 }
 
+static bool ui_ready;
+
 static void ui(int event)
 {
-    if (!keys_only_mode && !app_selftest) ui_event(event);
+    if (ui_ready) ui_event(event);
 }
 
 static bool was_trusted;
@@ -808,8 +810,7 @@ int plat_main(bool keys_only)
             if (tap && !CGEventTapIsEnabled(tap)) CGEventTapEnable(tap, true);
         }];
 
-        if (!keys_only && !app_selftest) ui_start();
-
+        /* the permission first, so the UI starts with the true state */
         if (AXIsProcessTrusted()) {
             check_permission();
             if (!keys_only && !app_selftest)
@@ -827,6 +828,10 @@ int plat_main(bool keys_only)
             check_permission();
         }
         if (!keys_only) check_secure_input();
+        if (!keys_only && !app_selftest) {
+            ui_start();
+            ui_ready = true;
+        }
         [NSApp run];
     }
     return 0;

@@ -14,7 +14,8 @@ public func ui_start() {
 
 @_cdecl("ui_event")
 public func ui_event(_ event: Int32) {
-    AppController.shared.handle(event)
+    // events can arrive inside the key tap's callback; keep that callback quick
+    DispatchQueue.main.async { AppController.shared.handle(event) }
 }
 
 // MARK: - The controller
