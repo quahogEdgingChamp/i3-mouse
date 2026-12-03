@@ -92,13 +92,8 @@ struct HelpView: View {
                     .padding(.horizontal, 16)
                 } else {
                     ScrollView {
-                        VStack(spacing: 2) {
-                            ForEach(state.visibleTopics) { topic in
-                                SidebarRow(topic: topic, selected: topic == current) { state.topic = topic }
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        SidebarList(items: state.visibleTopics, selection: current, symbol: \.symbol,
+                                    title: \.title) { state.topic = $0 }
                     }
                 }
             }
@@ -134,34 +129,5 @@ struct HelpView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.07)))
-    }
-}
-
-/// One topic in the sidebar. The selection is teal, in light and dark.
-private struct SidebarRow: View {
-    let topic: HelpTopic
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: topic.symbol)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(selected ? Brand.tealColor : Color(nsColor: .secondaryLabelColor))
-                .frame(width: 22)
-            Text(topic.title)
-                .font(.system(size: 13.5, weight: selected ? .semibold : .regular))
-                .foregroundStyle(Color(nsColor: .labelColor))
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(selected ? Brand.tealColor.opacity(0.18) : Color.clear))
-        .contentShape(Rectangle())
-        .onTapGesture(perform: action)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }

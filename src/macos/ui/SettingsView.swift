@@ -8,12 +8,11 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
-            List(selection: Binding<SettingsPane?>(get: { nav.pane }, set: { if let p = $0 { nav.pane = p } })) {
-                ForEach(SettingsPane.allCases) { pane in
-                    Label(pane.title, systemImage: pane.symbol).tag(pane)
-                }
+            ScrollView {
+                SidebarList(items: SettingsPane.allCases, selection: nav.pane, symbol: \.symbol,
+                            title: \.title) { nav.pane = $0 }
+                    .padding(.top, 8)
             }
-            .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 190, ideal: 190, max: 190)
             .toolbar(removing: .sidebarToggle)
         } detail: {
