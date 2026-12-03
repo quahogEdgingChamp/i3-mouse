@@ -158,3 +158,7 @@ X server yet, and Windows is planned.
 Ideas borrowed from [warpd](https://github.com/rvaiya/warpd) (normal, hint and grid
 modes), [keynav](https://github.com/jordansissel/keynav) (bisecting the screen) and
 Vimium (`f` for hints).
+
+## License
+
+Released under the [MIT License](LICENSE).
