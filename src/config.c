@@ -181,6 +181,8 @@ static bool parse_command(parser *p, char *text, command *out)
         *out = (command){CMD_HINT, pick(p, "hint", arg, H, 1)};
     } else if (!strcmp(name, "reload")) {
         *out = (command){CMD_RELOAD, 0};
+    } else if (!strcmp(name, "help")) {
+        *out = (command){CMD_HELP, 0};
     } else if (!strcmp(name, "nop")) {
         *out = (command){CMD_NOP, 0};
     } else {
@@ -248,6 +250,17 @@ static bool parse_color(const char *s, uint32_t *out)
     return true;
 }
 
+static bool parse_bool(parser *p, const char *name, const char *val)
+{
+    static const char *const YES[] = {"yes", "true", "on", "1"}, *const NO[] = {"no", "false", "off", "0"};
+    for (int i = 0; i < 4; i++) {
+        if (!strcasecmp(val, YES[i])) return true;
+        if (!strcasecmp(val, NO[i])) return false;
+    }
+    fail(p, "%s: expected yes or no", name);
+    return false;
+}
+
 static unsigned parse_mods(parser *p, char *list)
 {
     unsigned m = 0;
@@ -278,6 +291,7 @@ static void parse_setting(parser *p, char *name, char *rest)
         {"hint_spacing", offsetof(config, hint_spacing)},
         {"hint_font_size", offsetof(config, hint_font_size)},
         {"indicator_size", offsetof(config, indicator_size)},
+        {"idle_timeout", offsetof(config, idle_timeout)},
     };
     static const struct { const char *name; size_t off; } COLORS[] = {
         {"indicator", offsetof(config, color_indicator)},
@@ -316,7 +330,14 @@ static void parse_setting(parser *p, char *name, char *rest)
     } else if (!strcmp(name, "passthrough")) {
         c->passthrough = parse_mods(p, val);
     } else if (!strcmp(name, "scroll_invert")) {
-        c->scroll_invert = !strcasecmp(val, "yes") || !strcasecmp(val, "true") || !strcmp(val, "1");
+        c->scroll_invert = parse_bool(p, name, val);
+    } else if (!strcmp(name, "hint_click")) {
+        c->hint_click = parse_bool(p, name, val);
+    } else if (!strcmp(name, "exclude_app")) {
+        val = unquote(val);
+        if (c->nexclude_apps >= MAX_EXCLUDES) { fail(p, "too many exclude_app lines"); return; }
+        if (strlen(val) >= sizeof c->exclude_apps[0]) { fail(p, "exclude_app: name too long"); return; }
+        strcpy(c->exclude_apps[c->nexclude_apps++], val);
     } else if (!strcmp(name, "hint_chars")) {
         val = unquote(val);
         size_t n = strlen(val);
@@ -459,4 +480,241 @@ const binding *config_lookup(const config *c, int mode, keyid key, unsigned mods
         if (b->mode == mode && b->key == key && b->mods == mods) return b;
     }
     return NULL;
+}
+
+/* ---------------------------------------------------------------- editing */
+
+typedef struct {
+    const char *text;      /* whole line, without the newline */
+    size_t      len;
+    bool        top;       /* outside every mode block, and not a mode/} line */
+} cline;
+
+static int split_key(const char *key, char words[2][64])
+{
+    int n = 0;
+    const char *s = key;
+    while (n < 2) {
+        while (isspace((unsigned char)*s)) s++;
+        if (!*s) break;
+        size_t l = 0;
+        while (s[l] && !isspace((unsigned char)s[l])) l++;
+        if (l >= 64) return 0;
+        memcpy(words[n], s, l);
+        words[n][l] = 0;
+        n++;
+        s += l;
+    }
+    return n;
+}
+
+/* First word of a line, as [*ws, *we). */
+static void first_word(const char *t, size_t len, size_t *ws, size_t *we)
+{
+    size_t i = 0;
+    while (i < len && isspace((unsigned char)t[i])) i++;
+    *ws = i;
+    while (i < len && !isspace((unsigned char)t[i])) i++;
+    *we = i;
+}
+
+/* Where the comment starts (same rule as strip_comment), or len. */
+static size_t comment_at(const char *t, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        if (t[i] != '#') continue;
+        bool after_ws = i == 0 || isspace((unsigned char)t[i - 1]);
+        bool before_ws = i + 1 >= len || isspace((unsigned char)t[i + 1]);
+        if (after_ws && before_ws) return i;
+    }
+    return len;
+}
+
+/* Does this top-level line hold `key`? Sets the value span [*vs, *ve) and *ke,
+ * the end of the key words. */
+static bool line_matches(const cline *l, char words[2][64], int nw, size_t *ke, size_t *vs, size_t *ve)
+{
+    if (!l->top) return false;
+    const char *t = l->text;
+    size_t cend = comment_at(t, l->len);
+    size_t pos = 0;
+    for (int w = 0; w < nw; w++) {
+        size_t ws, we;
+        first_word(t + pos, cend - pos, &ws, &we);
+        ws += pos;
+        we += pos;
+        if (we - ws != strlen(words[w]) || strncmp(t + ws, words[w], we - ws)) return false;
+        pos = we;
+    }
+    *ke = pos;
+    size_t i = pos;
+    while (i < cend && isspace((unsigned char)t[i])) i++;
+    size_t e = cend;
+    while (e > i && isspace((unsigned char)t[e - 1])) e--;
+    *vs = i;
+    *ve = e;
+    return true;
+}
+
+static cline *split_lines(const char *text, int *count)
+{
+    int n = 1;
+    for (const char *s = text; *s; s++) n += *s == '\n';
+    cline *ls = calloc((size_t)n, sizeof *ls);
+    if (!ls) return NULL;
+    int k = 0, depth = 0;
+    const char *s = text;
+    for (;;) {
+        const char *nl = strchr(s, '\n');
+        size_t len = nl ? (size_t)(nl - s) : strlen(s);
+        if (!nl && !len) break;                 /* no empty line after a final newline */
+        size_t ws, we;
+        first_word(s, len, &ws, &we);
+        bool is_mode = we - ws == 4 && !strncmp(s + ws, "mode", 4);
+        bool is_close = we - ws == 1 && s[ws] == '}';
+        ls[k] = (cline){s, len, depth == 0 && !is_mode && !is_close};
+        if (is_mode) {
+            size_t c = comment_at(s, len), e = c;
+            while (e > ws && isspace((unsigned char)s[e - 1])) e--;
+            if (e > ws && s[e - 1] == '{') depth = 1;
+        } else if (is_close) {
+            depth = 0;
+        }
+        k++;
+        if (!nl) break;
+        s = nl + 1;
+    }
+    *count = k;
+    return ls;
+}
+
+bool config_get(const char *text, const char *key, char *out, int outlen)
+{
+    char words[2][64];
+    int nw = split_key(key, words);
+    if (!nw || outlen <= 0) return false;
+    int n;
+    cline *ls = split_lines(text, &n);
+    if (!ls) return false;
+    bool found = false;
+    for (int i = 0; i < n && !found; i++) {
+        size_t ke, vs, ve;
+        if (!line_matches(&ls[i], words, nw, &ke, &vs, &ve)) continue;
+        const char *v = ls[i].text + vs;
+        size_t vl = ve - vs;
+        if (vl >= 2 && ((v[0] == '"' && v[vl - 1] == '"') || (v[0] == '\'' && v[vl - 1] == '\''))) { v++; vl -= 2; }
+        if (vl >= (size_t)outlen) vl = (size_t)outlen - 1;
+        memcpy(out, v, vl);
+        out[vl] = 0;
+        found = true;
+    }
+    free(ls);
+    return found;
+}
+
+typedef struct { char *buf; size_t len, cap; bool oom; } sbuf;
+
+static void put(sbuf *b, const char *s, size_t n)
+{
+    if (b->oom) return;
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap : 256;
+        while (b->len + n + 1 > cap) cap *= 2;
+        char *nb = realloc(b->buf, cap);
+        if (!nb) { b->oom = true; return; }
+        b->buf = nb;
+        b->cap = cap;
+    }
+    memcpy(b->buf + b->len, s, n);
+    b->len += n;
+    b->buf[b->len] = 0;
+}
+
+static void puts_(sbuf *b, const char *s) { put(b, s, strlen(s)); }
+
+static void spaces(sbuf *b, size_t n)
+{
+    while (n--) put(b, " ", 1);
+}
+
+/* The line `l` with its value replaced, keeping a following comment in its column. */
+static void put_replaced(sbuf *b, const cline *l, size_t ke, size_t vs, size_t ve, const char *value)
+{
+    size_t cend = comment_at(l->text, l->len);
+    put(b, l->text, vs);
+    if (vs == ke) put(b, " ", 1);             /* "speed" with no value had no gap */
+    puts_(b, value);
+    if (cend < l->len) {                       /* keep the comment where it was */
+        size_t old_gap = cend - ve, oldv = ve - vs, newv = strlen(value);
+        size_t gap = old_gap + oldv > newv ? old_gap + oldv - newv : 1;
+        spaces(b, gap < 1 ? 1 : gap);
+        put(b, l->text + cend, l->len - cend);
+    }
+}
+
+char *config_edit(const char *text, const char *key, const char *const *values, int nvalues)
+{
+    char words[2][64];
+    int nw = split_key(key, words);
+    if (!nw || nvalues < 0) return NULL;
+    int n;
+    cline *ls = split_lines(text, &n);
+    if (!ls) return NULL;
+
+    int last = -1, first_mode = -1, matches = 0;
+    for (int i = 0; i < n; i++) {
+        size_t ke, vs, ve;
+        if (line_matches(&ls[i], words, nw, &ke, &vs, &ve)) { last = i; matches++; }
+        if (first_mode < 0 && !ls[i].top) {
+            size_t ws, we;
+            first_word(ls[i].text, ls[i].len, &ws, &we);
+            if (we - ws == 4 && !strncmp(ls[i].text + ws, "mode", 4)) first_mode = i;
+        }
+    }
+
+    sbuf b = {0};
+    int used = 0;
+    /* a new line copies the indentation and spacing of the last existing one */
+    char indent[64] = "", gap[64] = " ";
+    if (last >= 0) {
+        size_t ke, vs, ve, ws, we;
+        line_matches(&ls[last], words, nw, &ke, &vs, &ve);
+        first_word(ls[last].text, ls[last].len, &ws, &we);
+        if (ws < sizeof indent) { memcpy(indent, ls[last].text, ws); indent[ws] = 0; }
+        if (vs > ke && vs - ke < sizeof gap) { memcpy(gap, ls[last].text + ke, vs - ke); gap[vs - ke] = 0; }
+    }
+
+    for (int i = 0; i <= n; i++) {
+        bool insert_here = (last >= 0 && i == last + 1) ||
+                           (last < 0 && first_mode >= 0 && i == first_mode) ||
+                           (last < 0 && first_mode < 0 && i == n);
+        if (insert_here) {
+            if (i == n && b.len && b.buf[b.len - 1] != '\n') put(&b, "\n", 1);
+            for (; used < nvalues; used++) {
+                puts_(&b, indent);
+                for (int w = 0; w < nw; w++) {
+                    if (w) put(&b, " ", 1);
+                    puts_(&b, words[w]);
+                }
+                puts_(&b, gap);
+                puts_(&b, values[used]);
+                put(&b, "\n", 1);
+            }
+        }
+        if (i == n) break;
+        size_t ke, vs, ve;
+        if (line_matches(&ls[i], words, nw, &ke, &vs, &ve)) {
+            if (used >= nvalues) continue;     /* surplus line: drop it */
+            put_replaced(&b, &ls[i], ke, vs, ve, values[used++]);
+        } else {
+            put(&b, ls[i].text, ls[i].len);
+        }
+        bool had_newline = ls[i].text[ls[i].len] == '\n';
+        if (had_newline) put(&b, "\n", 1);
+    }
+    (void)matches;
+    free(ls);
+    if (b.oom) { free(b.buf); return NULL; }
+    if (!b.buf) return calloc(1, 1);
+    return b.buf;
 }

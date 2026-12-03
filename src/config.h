@@ -11,6 +11,7 @@
 #define MAX_BINDS    320
 #define MAX_CMDS     4
 #define MAX_MODTAPS  8
+#define MAX_EXCLUDES 32
 #define MODE_DEFAULT 0
 
 typedef enum {
@@ -26,6 +27,7 @@ typedef enum {
     CMD_GRID,    /* arg: GRID_* */
     CMD_HINT,    /* arg: HINT_* */
     CMD_RELOAD,
+    CMD_HELP,    /* show or hide the cheat sheet */
     CMD_NOP,
 } cmd_type;
 
@@ -67,7 +69,13 @@ typedef struct {
     char   hint_chars[64];
     double hint_spacing, hint_font_size;
     int    hint_then;        /* mode entered after a hint is picked */
+    bool   hint_click;       /* click where the hint jumped to */
+    double idle_timeout;     /* seconds without a key before a mode ends; 0 = never */
     double indicator_size;
+
+    /* apps that keep every key while focused (bundle ids on macOS) */
+    char   exclude_apps[MAX_EXCLUDES][128];
+    int    nexclude_apps;
 
     uint32_t color_indicator, color_indicator_drag, color_hint_bg, color_hint_fg,
              color_hint_typed, color_grid;   /* 0xRRGGBBAA */
@@ -79,6 +87,22 @@ bool config_parse(const char *text, config *out, char *err, int errlen);
 
 int  config_mode_index(const config *c, const char *name);  /* -1 if unknown */
 const binding *config_lookup(const config *c, int mode, keyid key, unsigned mods);
+
+/* ---- editing config text, for a settings window ----
+ * `key` names a top-level directive, plus the first argument for "color" and
+ * "set": "speed", "color grid", "set $toggle", "exclude_app". Lines inside mode
+ * blocks are never touched. */
+
+/* Copies the value of the first top-level `key` line into out (quotes removed).
+ * Returns false when there is none. */
+bool  config_get(const char *text, const char *key, char *out, int outlen);
+
+/* Returns a malloc'd copy of text in which the top-level `key` lines hold
+ * `values`, one per line, keeping comments, alignment and all other lines.
+ * Existing lines are reused in order and surplus ones removed; missing ones go
+ * after the last existing one, or before the first mode block when there is
+ * none. nvalues 0 removes the key. NULL when out of memory. */
+char *config_edit(const char *text, const char *key, const char *const *values, int nvalues);
 
 /* The built-in default configuration (config/default.conf, embedded at build time). */
 extern const char *config_default_text(void);

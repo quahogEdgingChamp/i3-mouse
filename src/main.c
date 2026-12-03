@@ -87,8 +87,10 @@ int main(int argc, char **argv)
     char err[512];
     if (!engine_init(config_path, verbose, err, sizeof err)) {
         const char *p = engine_config_path();
-        fprintf(stderr, "i3-mouse: %s%s%s\n", p[0] ? p : "built-in config", ": ", err);
-        return 1;
+        fprintf(stderr, "i3-mouse: %s: %s\n", p[0] ? p : "built-in config", err);
+        if (do_check) return 1;
+        /* keep running on the built-in config; the menu shows the error */
+        fprintf(stderr, "i3-mouse: using the built-in config until the file is fixed\n");
     }
     if (do_check) return check();
     if (verbose) fprintf(stderr, "i3-mouse: config %s\n", engine_config_path()[0] ? engine_config_path() : "built-in");
