@@ -117,6 +117,7 @@ static CGEventFlags flags_from_mods(unsigned m)
 
 static CFMachPortRef tap;
 static CFRunLoopSourceRef tap_source;
+static void resync_keys(void);
 static bool modstate[KEY_COUNT];
 
 static bool paused;
@@ -135,6 +136,7 @@ static CGEventRef tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef ev,
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         if (tap) CGEventTapEnable(tap, true);
         leave_modes();                 /* keys may have slipped past while it was off */
+        resync_keys();
         return ev;
     }
     if (type != kCGEventKeyDown && type != kCGEventKeyUp && type != kCGEventFlagsChanged) return ev;
@@ -542,6 +544,7 @@ static void check_permission(void)
     bool now = tap != NULL;
     if (now == was_trusted) return;
     was_trusted = now;
+    if (now) resync_keys();            /* keys changed while we could not see them */
     plat_log(now ? "i3-mouse: permission granted, running.\n" : "i3-mouse: no Accessibility permission, keys pass through.\n");
     if (now && app_selftest) selftest_next_later();
     ui(APP_EVENT_PERMISSION);
@@ -620,8 +623,10 @@ static void update_front_excluded(void)
     bool ex = false;
     for (int i = 0; i < c->nexclude_apps && front_id[0]; i++)
         if (!strcasecmp(c->exclude_apps[i], front_id)) ex = true;
+    bool changed = ex != front_excluded;
     front_excluded = ex;
     if (ex) leave_modes();
+    if (changed) resync_keys();        /* the engine missed keys while the app had them */
 }
 
 const char *app_front_app(void) { return front_id; }

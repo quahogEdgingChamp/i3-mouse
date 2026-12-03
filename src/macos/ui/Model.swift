@@ -208,9 +208,9 @@ func rgbaValue(_ c: NSColor) -> UInt32 {
 final class ConfigStore {
     private var pending: [(key: String, values: [String])] = []
     private var flushWork: DispatchWorkItem?
-    private var watcher: DispatchSourceFileSystemObject?
-    private var watchedDir: Int32 = -1
-    private var lastWritten: String?
+    private var dirWatcher: DispatchSourceFileSystemObject?
+    private var fileWatcher: DispatchSourceFileSystemObject?
+    private var lastWritten: Data?
 
     var hasPending: Bool { !pending.isEmpty }
 
@@ -226,10 +226,19 @@ final class ConfigStore {
 
     var fileExists: Bool { FileManager.default.fileExists(atPath: path) }
 
-    /// The text of the config in use: the file, or the built-in default.
-    var text: String {
-        (try? String(contentsOfFile: path, encoding: .utf8)) ?? String(cString: config_default_text())
+    /// The file itself: a config kept in a dotfiles repo is often a symlink, and
+    /// writing through the link keeps it one.
+    var realPath: String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+
+    /// The config as text: the file, or the built-in default when there is none.
+    /// nil when the file exists but is not UTF-8, so it is never rewritten blindly.
+    func readText() -> String? {
+        guard fileExists else { return String(cString: config_default_text()) }
+        guard let data = FileManager.default.contents(atPath: realPath) else { return nil }
+        return String(data: data, encoding: .utf8)
     }
+
+    var text: String { readText() ?? String(cString: config_default_text()) }
 
     static func format(_ d: Double) -> String {
         d == d.rounded() && abs(d) < 1e9 ? String(Int(d)) : String(format: "%.3g", d)
@@ -255,7 +264,12 @@ final class ConfigStore {
         flushWork?.cancel()
         flushWork = nil
         guard !pending.isEmpty else { return true }
-        var newText = text
+        guard var newText = readText() else {
+            pending.removeAll()
+            AppModel.shared.writeError = "Not saved: the config file is not UTF-8 text. Edit it by hand, or save it as UTF-8."
+            AppModel.shared.refresh()
+            return false
+        }
         for edit in pending {
             let cvalues = edit.values.map { strdup($0) }
             defer { cvalues.forEach { free($0) } }
@@ -287,10 +301,14 @@ final class ConfigStore {
     }
 
     func write(_ newText: String) throws {
-        let url = URL(fileURLWithPath: path)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        lastWritten = newText
-        try newText.write(to: url, atomically: true, encoding: .utf8)
+        let url = URL(fileURLWithPath: realPath)
+        let fm = FileManager.default
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let perms = (try? fm.attributesOfItem(atPath: url.path))?[.posixPermissions]
+        let data = Data(newText.utf8)
+        lastWritten = data
+        try data.write(to: url, options: .atomic)
+        if let perms { try? fm.setAttributes([.posixPermissions: perms], ofItemAtPath: url.path) }
         watch()
     }
 
@@ -305,27 +323,38 @@ final class ConfigStore {
     func resetToDefaults() {
         pending.removeAll()
         if fileExists {
-            let bak = path + ".bak"
+            let real = realPath, bak = real + ".bak"
             try? FileManager.default.removeItem(atPath: bak)
-            try? FileManager.default.moveItem(atPath: path, toPath: bak)
+            try? FileManager.default.copyItem(atPath: real, toPath: bak)   // the link, if any, stays
         }
         try? write(String(cString: config_default_text()))
         engine_reload()
     }
 
-    /// Reloads when the file changes behind our back (an editor saving it).
+    /// Reloads when the file changes behind our back. The folder catches editors
+    /// that save by replacing the file, the file itself those that write in place.
     func watch() {
-        let dir = (path as NSString).deletingLastPathComponent
-        guard watcher == nil, FileManager.default.fileExists(atPath: dir) else { return }
-        let fd = open(dir, O_EVTONLY)
-        guard fd >= 0 else { return }
-        watchedDir = fd
-        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete],
-                                                            queue: .main)
+        let dir = (realPath as NSString).deletingLastPathComponent
+        if dirWatcher == nil, FileManager.default.fileExists(atPath: dir) {
+            dirWatcher = source(dir, [.write, .rename, .delete])
+        }
+        armFileWatcher()
+    }
+
+    private func armFileWatcher() {
+        fileWatcher?.cancel()
+        fileWatcher = FileManager.default.fileExists(atPath: realPath)
+            ? source(realPath, [.write, .extend, .attrib, .delete, .rename]) : nil
+    }
+
+    private func source(_ p: String, _ mask: DispatchSource.FileSystemEvent) -> DispatchSourceFileSystemObject? {
+        let fd = open(p, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: mask, queue: .main)
         src.setEventHandler { [weak self] in self?.fileChanged() }
         src.setCancelHandler { close(fd) }
         src.resume()
-        watcher = src
+        return src
     }
 
     private var debounce: DispatchWorkItem?
@@ -334,8 +363,9 @@ final class ConfigStore {
         debounce?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            let now = try? String(contentsOfFile: self.path, encoding: .utf8)
-            if now != nil && now == self.lastWritten { return }   /* our own write */
+            self.armFileWatcher()                     // an atomic save replaced the file
+            let now = FileManager.default.contents(atPath: self.realPath)
+            if now != nil && now == self.lastWritten { return }   // our own write
             self.lastWritten = now
             engine_reload()
         }

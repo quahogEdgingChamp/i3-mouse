@@ -509,6 +509,8 @@ void engine_tick(double now)
     if (dt < 0) dt = 0;
     if (dt > 0.05) dt = 0.05;     /* a stall must not turn into a jump */
     if (E.mode == MODE_DEFAULT) return;
+    for (int k = 0; k < KEY_COUNT; k++)
+        if (E.nheld[k] || E.alias_on[k]) { E.last_key = now; break; }   /* holding a key is not idle */
     if (E.cfg.idle_timeout > 0 && !E.buttons && now - E.last_key > E.cfg.idle_timeout) {
         logv("idle, leaving mode %s\n", E.cfg.modes[E.mode]);
         enter_mode(MODE_DEFAULT);
@@ -623,6 +625,7 @@ static bool handle(keyid key, bool down, bool repeat)
         return s;
     }
     if (repeat) return E.swallowed[key];
+    E.swallowed[key] = false;          /* a key-up we never saw must not haunt this press */
     E.last_key = plat_now();
 
     const binding *b = config_lookup(&E.cfg, E.mode, key, E.mods);

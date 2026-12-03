@@ -26,6 +26,12 @@ final class KeyCapture {
     private(set) var events: [KeyEventInfo] = []
     private var onChord: ((keyid, UInt32) -> Void)?
 
+    private init() {
+        // never keep listening once the user is in another app
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil,
+                                               queue: .main) { _ in KeyCapture.shared.stop() }
+    }
+
     /// Records one chord: the first non-modifier key pressed. Esc alone cancels.
     func record(_ done: @escaping (keyid, UInt32) -> Void) {
         onChord = done

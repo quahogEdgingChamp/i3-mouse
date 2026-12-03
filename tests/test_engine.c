@@ -529,6 +529,33 @@ static void test_sync_keys(void)
     CHECK(NEAR(cur_y, y));
 }
 
+static void test_lost_key_up_does_not_linger(void)
+{
+    reset(NULL);
+    tap(KEY_M, MOD_SUPER);
+    CHECK(press(KEY_ESCAPE, 0));                   /* leaves the mode; its key-up gets lost */
+    CHECK(engine_mode() == 0);
+    CHECK(!press(KEY_ESCAPE, 0));                  /* typing again: down and up both reach the app */
+    CHECK(!lift(KEY_ESCAPE, 0));
+}
+
+static void test_idle_ignores_held_keys(void)
+{
+    reset("idle_timeout 1\nmodtap RShift j\nbindsym Super+m mode normal\n"
+          "mode \"normal\" {\nbindsym j scroll down\n}\n");
+    tap(KEY_M, MOD_SUPER);
+    press(KEY_J, 0);
+    run_for(2.5);                                  /* held, with no repeats: still busy */
+    CHECK(engine_mode() == mode_named("normal"));
+    lift(KEY_J, 0);
+    press(KEY_RSHIFT, MOD_SHIFT);                  /* the modtap alias counts as held too */
+    run_for(2.5);
+    CHECK(engine_mode() == mode_named("normal"));
+    lift(KEY_RSHIFT, 0);
+    run_for(1.5);
+    CHECK(engine_mode() == 0);
+}
+
 static void test_config_error_falls_back(void)
 {
     char path[] = "/tmp/i3m-test-XXXXXX";
@@ -572,6 +599,8 @@ int main(void)
     test_hint_click();
     test_sync_keys();
     test_config_error_falls_back();
+    test_lost_key_up_does_not_linger();
+    test_idle_ignores_held_keys();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

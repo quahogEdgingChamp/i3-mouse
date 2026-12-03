@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.2.1] - 2026-12-03
+
+Fixes from a full review of 0.2.0, and from testing every control of the
+installed app.
+
+### Fixed
+- A key whose release i3-mouse missed (an excluded app taking focus mid-press,
+  a timed-out key tap, the permission switched off and on) could later look held
+  in other apps. Every new key press now starts clean, and keys are re-read
+  whenever i3-mouse could not see them.
+- Upper-case hint characters were accepted but made hint mode unusable; they are
+  now read as lower case.
+- The shortcut recorder and the key viewer stop as soon as you switch to another
+  app or window. A mode shortcut must use ⌘ or ⌃ (or be an F key), may not be a
+  macOS shortcut such as ⌘Q, ⌘Tab or ⌃Space, and may not be the other mode's.
+- Saving from Settings keeps a symlinked config (dotfiles) a symlink, keeps the
+  file's permissions, and never rewrites a file that is not UTF-8.
+- Edits from editors that save in place (nano, Sublime Text, `>>`) now reload
+  the config too.
+- `idle_timeout` no longer ends a mode while a key is held.
+- Restore Defaults is no longer undone by the hint characters field; Appearance's
+  Restore Defaults covers the ring size.
+- The sidebars of Settings and Help work with VoiceOver and keyboard navigation.
+- Help, Welcome and menu text corrected where it did not match the app.
+
 ## [0.2.0] - 2026-12-03
 
 The macOS version becomes a real app: open it from Spotlight, set it up in a
