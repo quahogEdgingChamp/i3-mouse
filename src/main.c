@@ -10,6 +10,7 @@
 #ifdef __APPLE__
 void ui_render(const char *dir);   /* src/macos/ui */
 void ui_doctor(void);
+void ui_uninstall(void);
 #endif
 
 static bool keys_only;
@@ -50,6 +51,7 @@ static void usage(FILE *f)
 #ifdef __APPLE__
         "       i3-mouse --doctor          print what the app sees: permission, Secure Input, config\n"
         "       i3-mouse --render-ui DIR   save the windows as PNG files into DIR\n"
+        "       i3-mouse --uninstall       remove the login item and the permission entry\n"
 #endif
         "\n"
         "Config: $I3MOUSE_CONFIG, $XDG_CONFIG_HOME/i3-mouse/config or\n"
@@ -84,6 +86,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--selftest")) app_selftest = true;
 #ifdef __APPLE__
         else if (!strcmp(a, "--doctor")) doctor = true;
+        else if (!strcmp(a, "--uninstall")) { ui_uninstall(); return 0; }
         else if (!strcmp(a, "--render-ui") && i + 1 < argc) render_dir = argv[++i];
 #endif
         else if (!strcmp(a, "--print-config")) { fputs(config_default_text(), stdout); return 0; }
