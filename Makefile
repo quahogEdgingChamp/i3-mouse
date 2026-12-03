@@ -114,7 +114,7 @@ dmg: app
 	ln -s /Applications build/dmg/Applications
 	hdiutil create -quiet -volname "i3-mouse $(VERSION)" -srcfolder build/dmg -fs HFS+ -format UDZO \
 	        -o build/i3-mouse-$(VERSION).dmg
-	codesign $(SIGNFLAGS) build/i3-mouse-$(VERSION).dmg
+	codesign $(SIGNFLAGS) --identifier local.i3mouse.dmg build/i3-mouse-$(VERSION).dmg
 	@echo "build/i3-mouse-$(VERSION).dmg"
 
 release: dmg
