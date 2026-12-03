@@ -122,6 +122,8 @@ static void test_config_errors(void)
     CHECK(!config_parse("mode \"a\" {\n", &c, err, sizeof err));
     CHECK(!config_parse("speed fast\n", &c, err, sizeof err));
     CHECK(!config_parse("hint_chars aa\n", &c, err, sizeof err));
+    CHECK(!config_parse("hint_chars aA\n", &c, err, sizeof err));        /* the same key twice */
+    CHECK(config_parse("hint_chars ASDF\n", &c, err, sizeof err) && !strcmp(c.hint_chars, "asdf"));
     CHECK(!config_parse("frobnicate 3\n", &c, err, sizeof err));
     CHECK(config_parse("set $m Ctrl\nset $mm $m+Alt\nbindsym $mm+x nop # comment\n", &c, err, sizeof err));
     CHECK(c.nbinds == 1 && c.binds[0].mods == (MOD_CTRL | MOD_ALT) && c.binds[0].key == KEY_X);

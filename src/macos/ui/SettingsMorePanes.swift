@@ -21,7 +21,7 @@ struct KeysPane: View {
                     Picker("Mode", selection: Binding(get: { mode }, set: { s.keysMode = $0 })) {
                         ForEach(modes, id: \.self) { Text(title($0)).tag($0) }
                     }
-                    .pickerStyle(.segmented)
+                    .modifier(ModePickerStyle(count: modes.count))
                     .labelsHidden()
                     .fixedSize()
                     Spacer(minLength: 0)
@@ -221,7 +221,7 @@ struct AdvancedPane: View {
             if !model.configError.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                    Text("Your config has an error: \(model.configError)  i3-mouse is using the built-in settings until it is fixed.")
+                    Text("Your config has an error: \(model.configError)  i3-mouse keeps the settings that last loaded until it is fixed.")
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -243,7 +243,7 @@ struct AdvancedPane: View {
         let events = Array(capture.events.prefix(6))
         return Section {
             ToggleRow(title: "Show keys as you press them",
-                      caption: "To find out what your keyboard sends: modifiers, home-row mods and layers.",
+                      caption: "To find out what your keyboard sends: modifiers, home-row mods and layers. i3-mouse itself is off while this is on.",
                       isOn: Binding(get: { capture.purpose == .viewing },
                                     set: { if $0 { KeyCapture.shared.view() } else { KeyCapture.shared.stop() } }))
             if capture.purpose == .viewing {
@@ -318,5 +318,13 @@ struct AboutPane: View {
                 .padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Segments while the modes fit, a menu when someone has made many.
+private struct ModePickerStyle: ViewModifier {
+    let count: Int
+    func body(content: Content) -> some View {
+        if count <= 5 { content.pickerStyle(.segmented) } else { content.pickerStyle(.menu) }
     }
 }

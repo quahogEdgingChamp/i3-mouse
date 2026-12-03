@@ -54,7 +54,10 @@ final class AppController: NSObject, NSApplicationDelegate {
             if model.mode == "default" { CheatSheet.shared.hide() }
             else if CheatSheet.shared.isVisible || (model.cheatSheetOnEnter && oldMode == "default") { CheatSheet.shared.show() }
         case Int(APP_EVENT_PERMISSION):
-            if model.trusted { Windows.shared.permissionGranted() }
+            if model.trusted {
+                Windows.shared.permissionGranted()
+                SettingsState.shared.shortcutMessage = ""
+            }
         default: break
         }
     }
@@ -257,7 +260,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
             note("Secure Input is on in \(who)", "macOS hides the keyboard from i3-mouse until it ends")
         }
         if !model.configError.isEmpty {
-            note("Config error: " + model.configError, "Using the built-in settings. Click to open the file.",
+            note("Config error: " + model.configError, "i3-mouse keeps the settings that last loaded. Click to open the file.",
                  action: #selector(MenuActions.openConfig))
         }
         menu.addItem(.separator())

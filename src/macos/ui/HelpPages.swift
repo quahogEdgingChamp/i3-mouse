@@ -77,13 +77,13 @@ private struct MousePage: View {
         let toggle = model.activation("normal") ?? "⌘M"
         let fast = Keys.modifierName(model.values.fastModifier)
         let slow = Keys.modifierName(model.values.slowModifier)
-        P("Mouse mode is the main mode. Turn it on with **\(toggle)**. Every key you do not use here is swallowed, so nothing you press leaks into the app below.")
+        P("Mouse mode is the main mode. Turn it on with **\(toggle)**. Keys you do not use here are swallowed, so nothing you press leaks into the app below, except ⌘ chords: ⌘C, ⌘V and ⌘Tab still reach the app.")
 
         HelpSection(title: "Moving") {
             KeyRow(["H", "J", "K", "L"], "Left, down, up, right. The arrow keys work too.")
             P("A tap moves a small step. Hold a key and the pointer speeds up. Add a modifier to change the pace.")
-            KeyRow(["F", "⇧"], "Hold for **faster**, ×\(number(model.values.fastMultiplier)). \(fast) is the setting. On a home-row-mods keyboard, F is Shift.")
-            KeyRow(["D", "⌥"], "Hold for **slower**, ×\(number(model.values.slowMultiplier)), for pixel-precise moves. \(slow) is the setting. D is Option on those keyboards.")
+            KeyRow(["F", Keys.modGlyphs(model.values.fastModifier).isEmpty ? "–" : Keys.modGlyphs(model.values.fastModifier)], "Hold for **faster**, ×\(number(model.values.fastMultiplier)). \(fast) is the setting. On a home-row-mods keyboard, F is Shift.")
+            KeyRow(["D", Keys.modGlyphs(model.values.slowModifier).isEmpty ? "–" : Keys.modGlyphs(model.values.slowModifier)], "Hold for **slower**, ×\(number(model.values.slowMultiplier)), for pixel-precise moves. \(slow) is the setting. D is Option on those keyboards.")
         }
 
         HelpSection(title: "Clicking") {
@@ -129,7 +129,9 @@ private struct HintsPage: View {
                 Step(number: 2, title: "Type a label",
                      text: "Type its two letters. Typed letters are drawn in amber. The pointer jumps when the label is complete.")
                 Step(number: 3, title: "Carry on",
-                     text: "You land in **\(then.lowercased())**. Press **Space** to click, or **↩** to click and leave.")
+                     text: model.values.hintThen == "default"
+                        ? "The pointer is there and your keys type again\(model.values.hintClick ? ", after a click at the spot" : "")."
+                        : "You land in **\(then.lowercased())**\(model.values.hintClick ? ", after a click at the spot" : ""). Press **Space** to click, or **↩** to click and leave.")
             }
         }
 
@@ -142,7 +144,7 @@ private struct HintsPage: View {
                 symbol: "globe")
 
         HelpSection(title: "Settings for hints") {
-            P("Open Settings › Hints to change them.")
+            P("The first two are in Settings › General, the rest in Settings › Hints.")
             RefRow(name: "After choosing a hint", text: "Which mode you land in. The default is mouse mode.", nameWidth: 190, mono: false)
             RefRow(name: "Click where the hint lands", text: "Also click at the spot. Off by default.", nameWidth: 190, mono: false)
             RefRow(name: "Letters, size, spacing", text: "Which keys make the labels, and how big and far apart they are. On a big display the labels spread out so they stay two letters long.", nameWidth: 190, mono: false)
@@ -306,7 +308,7 @@ private struct CustomizingPage: View {
         P("Most things are in the Settings window. For everything else, edit the config file. The Settings window writes to the same file, so the two always agree.")
 
         HelpSection(title: "The config file") {
-            P("It is at **\(model.store.path)**. It uses i3 syntax and is read again whenever you save it. If the file has a mistake, the menu bar item reports it and the built-in settings stay in use until you fix it.")
+            P("It is at **\(model.store.path)**. It uses i3 syntax and is read again whenever you save it. If the file has a mistake, the menu bar item reports it and the settings that last loaded stay in use (the built-in ones if it failed at startup) until you fix it.")
             HelpButtons {
                 Button("Open Config File") { MenuActions.shared.openConfig() }
                     .buttonStyle(.borderedProminent)
