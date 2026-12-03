@@ -114,7 +114,10 @@ final class Windows: NSObject, NSWindowDelegate {
         guard let w = note.object as? NSWindow else { return }
         if let kind = open.first(where: { $0.value === w })?.key {
             if kind == .welcome { UserDefaults.standard.set(true, forKey: "onboarded") }
-            if kind == .settings { AppModel.shared.store.flush() }
+            if kind == .settings {
+                AppModel.shared.store.flush()
+                KeyCapture.shared.stop()      // never leave the recorder or key viewer listening
+            }
         }
         DispatchQueue.main.async {
             let anyOpen = self.open.values.contains { $0.isVisible && $0 !== w }
