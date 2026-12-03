@@ -4,6 +4,7 @@
 #   make app        macOS: build/i3-mouse.app, signed
 #   make install    macOS: copy the app to /Applications and open it
 #   make dmg        macOS: build/i3-mouse-VERSION.dmg
+#   make release    macOS: the DMG as a release on the git remote (Forgejo/Gitea)
 #   make shots      macOS: render every window into docs/images
 
 CC      ?= cc
@@ -15,7 +16,7 @@ VERSION := $(shell sed -n 's/^\#define I3M_VERSION "\(.*\)"/\1/p' src/version.h)
 CORE    := src/keys.c src/config.c src/engine.c src/selftest.c
 UNAME   := $(shell uname -s)
 
-.PHONY: all test clean app install uninstall dmg shots
+.PHONY: all test clean app install uninstall dmg release shots
 
 all: build/i3-mouse
 
@@ -116,8 +117,15 @@ dmg: app
 	codesign $(SIGNFLAGS) build/i3-mouse-$(VERSION).dmg
 	@echo "build/i3-mouse-$(VERSION).dmg"
 
-shots: build/i3-mouse
-	./build/i3-mouse --render-ui docs/images
+release: dmg
+	scripts/release.sh
+
+shots: build/i3-mouse build/AppIcon.icns
+	./build/i3-mouse --render-ui build/shots
+	mkdir -p docs/images
+	cp build/AppIcon.iconset/icon_256x256@2x.png docs/images/icon.png
+	cp build/shots/settings-general-dark.png build/shots/settings-appearance-light.png \
+	   build/shots/help-light.png build/shots/welcome-light.png build/shots/cheatsheet-normal-dark.png docs/images/
 
 else ifeq ($(UNAME),Linux)
 # ---------------------------------------------------------------- Linux (X11)

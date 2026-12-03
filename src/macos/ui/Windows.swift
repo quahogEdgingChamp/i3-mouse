@@ -3,6 +3,7 @@
 // app shows in the Dock and Cmd-Tab, like any app; when the last one closes it
 // goes back to being only a menu bar item.
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 enum WindowKind: String { case settings, help, welcome }
@@ -213,4 +214,16 @@ enum Diagnostics {
 public func ui_doctor() {
     _ = NSApplication.shared
     print(Diagnostics.report())
+}
+
+@_cdecl("ui_uninstall")
+public func ui_uninstall() {
+    try? SMAppService.mainApp.unregister()
+    try? FileManager.default.removeItem(atPath: NSHomeDirectory() + "/Library/LaunchAgents/local.i3mouse.plist")
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+    p.arguments = ["reset", "Accessibility", "local.i3mouse"]
+    try? p.run()
+    p.waitUntilExit()
+    print("i3-mouse: login item and Accessibility entry removed")
 }
