@@ -57,3 +57,18 @@ macOS 27.2.1, Command Line Tools only (Apple clang 21, Swift 6.4.2, SDK 27.2).
   the signature, in the icon, the menu bar icon and the overlay.
 - Menu bar: template image, ring with a cursor tick; filled when a mode is on; lock
   badge for Secure Input.
+
+## Verified on the installed app (2026-12-03, macOS 27.2.1)
+- `SMAppService.mainApp.register()` works for the self-signed app in /Applications:
+  status `.enabled`, no approval step.
+- Reinstalling a rebuilt app signed with the same self-signed identity keeps the
+  Accessibility grant ("permission granted" right after `make install`).
+- The scripted selftest passes 8/8 through the app (`open -n -W i3-mouse.app --args
+  --selftest`); from a terminal it is flaky only when the real mouse moves.
+- UI checked live through the Accessibility API: shortcut recorder (records ⌃⌥M,
+  rewrites `set $toggle` keeping the comment), the new chord starts mouse mode,
+  key viewer, Apps list (+ via NSOpenPanel, exclusion works, −), Reset All with
+  config.bak, Pause.
+- For testing: `NSStatusItem` is not exposed as `AXExtrasMenuBar` on macOS 27 even
+  though it shows. SwiftUI rows built with `onTapGesture` ignore `AXPress` (use a
+  Button); switch values read through AX can lag behind the real state.
