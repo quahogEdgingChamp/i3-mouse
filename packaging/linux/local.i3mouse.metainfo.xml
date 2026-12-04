@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>local.i3mouse</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>i3-mouse</name>
+  <summary>Move the pointer, click, scroll and drag from the keyboard</summary>
+  <developer id="local.i3mouse">
+    <name>i3-mouse contributors</name>
+  </developer>
+  <description>
+    <p>
+      i3-mouse stays out of the way until you press its shortcut. Then the keys drive
+      the pointer, and a ring around the cursor shows that they do. Escape gives the
+      keyboard back.
+    </p>
+    <ul>
+      <li>Mouse mode: hold h, j, k and l to glide; the pointer accelerates</li>
+      <li>Hints: labels cover the screen; type one and the pointer jumps there</li>
+      <li>Grid: halve the screen with h, j, k and l until the pointer is on target</li>
+      <li>Scrolling, dragging, and every click from the home row</li>
+      <li>A cheat sheet of the current mode one key away</li>
+      <li>An i3-style config file that keeps your comments, and a Settings window that edits it</li>
+    </ul>
+    <p>
+      Keys are physical keys, so the bindings stay put in any keyboard layout. i3-mouse
+      needs an X11 session, such as i3.
+    </p>
+  </description>
+  <launchable type="desktop-id">local.i3mouse.desktop</launchable>
+  <provides>
+    <binary>i3-mouse</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>Accessibility</category>
+  </categories>
+  <supports>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.3.0" date="2026-12-04">
+      <description>
+        <p>The Linux app: a tray icon, Settings, Help and Welcome windows, for i3 and other X11 desktops.</p>
+      </description>
+    </release>
+    <release version="0.2.1" date="2026-12-03"/>
+    <release version="0.2.0" date="2026-12-03"/>
+    <release version="0.1.0" date="2026-12-02"/>
+  </releases>
+</component>
