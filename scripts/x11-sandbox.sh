@@ -1,0 +1,92 @@
+#!/bin/sh
+# Runs a command inside a private X11 desktop: Xvfb with i3 (and its bar),
+# optionally picom and a tray, all on a D-Bus session of their own. i3-mouse
+# grabs the keyboard, moves the pointer and adds a tray icon, so this is how
+# to test it without touching the real desktop.
+#
+#   scripts/x11-sandbox.sh [-d :N] [-s WxH] [-c] [-t] [-k] -- command [args...]
+#     -d :N   the display (default :90; never :0)
+#     -s WxH  screen size (default 1600x1000)
+#     -c      run picom, so ARGB windows are see-through
+#     -t      run snixembed, which shows StatusNotifierItem icons in i3bar
+#     -k      keep the desktop running after the command ends, until Ctrl+C
+#
+# The command sees DISPLAY and DBUS_SESSION_BUS_ADDRESS of the sandbox. Take a
+# screenshot from inside with:  import -window root shot.png
+set -eu
+
+disp=:90 size=1600x1000 comp=0 tray=0 keep=0
+while getopts d:s:ctk opt; do
+    case $opt in
+    d) disp=$OPTARG ;;
+    s) size=$OPTARG ;;
+    c) comp=1 ;;
+    t) tray=1 ;;
+    k) keep=1 ;;
+    *) sed -n '2,16s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+[ "${1:-}" = "--" ] && shift
+[ $# -gt 0 ] || { echo "x11-sandbox: no command given" >&2; exit 2; }
+case $disp in
+:0 | :0.* | "${DISPLAY:-none}") echo "x11-sandbox: $disp is a real display; pick another" >&2; exit 2 ;;
+esac
+
+# Re-run inside a private session bus, so nothing reaches the real tray or apps.
+if [ -z "${I3M_SANDBOX_BUS:-}" ]; then
+    I3M_SANDBOX_BUS=1 exec dbus-run-session -- "$0" -d "$disp" -s "$size" \
+        $([ $comp = 1 ] && echo -c) $([ $tray = 1 ] && echo -t) $([ $keep = 1 ] && echo -k) -- "$@"
+fi
+
+dir=$(mktemp -d "${TMPDIR:-/tmp}/i3m-sandbox.XXXXXX")
+pids=
+cleanup() {
+    for p in $pids; do kill "$p" 2>/dev/null || :; done
+    wait 2>/dev/null || :
+    rm -rf "$dir"
+}
+trap cleanup EXIT INT TERM
+
+# nothing of the real session may leak in: its i3 socket, Wayland, the launcher's ids
+unset WAYLAND_DISPLAY SWAYSOCK XAUTHORITY DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKEN
+export I3SOCK="$dir/i3.sock" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=i3
+
+Xvfb "$disp" -screen 0 "${size}x24" -nolisten tcp +extension RANDR >"$dir/xvfb.log" 2>&1 &
+pids="$!"
+export DISPLAY=$disp
+i=0
+until xdpyinfo >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ $i -lt 100 ] || { echo "x11-sandbox: Xvfb did not start:" >&2; cat "$dir/xvfb.log" >&2; exit 1; }
+    sleep 0.05
+done
+
+cat >"$dir/i3.conf" <<'EOF'
+# a stock-looking i3 for tests: Mod4 bindings like a typical config
+set $mod Mod4
+font pango:Sans 10
+floating_modifier $mod
+bindsym $mod+Return exec true
+bindsym $mod+d exec true
+bindsym $mod+h split h
+bindsym $mod+v split v
+bindsym $mod+f fullscreen toggle
+bar {
+    status_command sh -c 'echo sandbox; exec sleep 1000000'
+    tray_padding 2
+}
+EOF
+i3 -c "$dir/i3.conf" >"$dir/i3.log" 2>&1 &
+pids="$pids $!"
+[ $comp = 1 ] && { picom --backend xrender >"$dir/picom.log" 2>&1 & pids="$pids $!"; }
+[ $tray = 1 ] && { snixembed >"$dir/snixembed.log" 2>&1 & pids="$pids $!"; }
+sleep 0.6   # i3, its bar and the tray take a moment
+
+status=0
+"$@" || status=$?
+if [ $keep = 1 ]; then
+    echo "x11-sandbox: $disp still running; Ctrl+C ends it" >&2
+    while :; do sleep 3600; done
+fi
+exit $status
