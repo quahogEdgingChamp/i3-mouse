@@ -1,0 +1,57 @@
+Name:           i3-mouse
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Move the pointer, click, scroll and drag from the keyboard
+License:        MIT
+Source0:        %{name}-%{version}.tar.gz
+
+BuildRequires:  gcc
+BuildRequires:  make
+BuildRequires:  xxd
+BuildRequires:  pkgconfig(gtk4)
+BuildRequires:  pkgconfig(libadwaita-1)
+BuildRequires:  pkgconfig(cairo)
+BuildRequires:  pkgconfig(cairo-xlib)
+BuildRequires:  pkgconfig(pangocairo)
+BuildRequires:  pkgconfig(x11)
+BuildRequires:  pkgconfig(xext)
+BuildRequires:  pkgconfig(xfixes)
+BuildRequires:  pkgconfig(xi)
+BuildRequires:  pkgconfig(xrandr)
+BuildRequires:  pkgconfig(xrender)
+BuildRequires:  pkgconfig(xtst)
+BuildRequires:  desktop-file-utils
+BuildRequires:  libappstream-glib
+Requires:       hicolor-icon-theme
+
+%description
+i3-mouse stays out of the way until you press its shortcut. Then the keys drive
+the pointer: hold h, j, k and l to glide, type a hint label to jump, halve the
+screen with the grid, scroll, click and drag from the home row. A tray icon,
+a Settings window and a Help window come with it, and an i3-style config file
+that keeps your comments. Needs an X11 session, such as i3.
+
+%prep
+%autosetup
+
+%build
+%make_build PREFIX=%{_prefix} CFLAGS="%{optflags}" LDFLAGS="%{build_ldflags}"
+
+%install
+%make_install PREFIX=%{_prefix}
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/local.i3mouse.desktop
+make test SANITIZE= CFLAGS="%{optflags}"
+
+%files
+%license LICENSE
+%doc README.md CHANGELOG.md docs/configuration.md
+%{_bindir}/i3-mouse
+%{_datadir}/applications/local.i3mouse.desktop
+%{_metainfodir}/local.i3mouse.metainfo.xml
+%{_datadir}/icons/hicolor/*/apps/local.i3mouse*
+
+%changelog
+* Fri Dec 04 2026 i3-mouse contributors - @VERSION@-1
+- See CHANGELOG.md

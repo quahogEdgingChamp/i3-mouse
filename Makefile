@@ -2,6 +2,8 @@
 #   make            build the program for this OS
 #   make test       engine tests (AddressSanitizer + UBSan)
 #   make UI=0       Linux: without GTK, no tray icon or windows
+#   make install    Linux: into PREFIX (~/.local), with the desktop file and icons
+#   make rpm        Linux: build/i3-mouse-VERSION-1.fcNN.x86_64.rpm (and make dist, a tarball)
 #   make app        macOS: build/i3-mouse.app, signed
 #   make install    macOS: copy the app to /Applications and open it
 #   make dmg        macOS: build/i3-mouse-VERSION.dmg
@@ -23,7 +25,7 @@ ifeq ($(UNAME),Linux)
 CFLAGS  += -D_DEFAULT_SOURCE
 endif
 
-.PHONY: all test clean app install uninstall dmg release shots
+.PHONY: all test clean app install uninstall dmg release shots icons dist rpm
 
 all: build/i3-mouse
 
@@ -162,8 +164,8 @@ ifeq ($(UI),1)
 LINUX_PKGS += gtk4 libadwaita-1
 endif
 # -isystem: warnings in the libraries' own headers are not ours to fix
-LINUX_CFLAGS := -D_GNU_SOURCE $(patsubst -I%,-isystem %,$(shell pkg-config --cflags $(LINUX_PKGS)))
-LINUX_LIBS   := -Wl,--as-needed $(shell pkg-config --libs $(LINUX_PKGS)) -lm
+LINUX_CFLAGS := -D_GNU_SOURCE $(patsubst -I%,-isystem %,$(shell pkg-config --cflags $(LINUX_PKGS) 2>/dev/null))
+LINUX_LIBS   := -Wl,--as-needed $(shell pkg-config --libs $(LINUX_PKGS) 2>/dev/null) -lm
 
 LINUX_SRC := $(filter-out src/linux/ui_headless.c,$(wildcard src/linux/*.c))
 ifeq ($(UI),1)
@@ -187,10 +189,85 @@ $(OBJDIR)/resources.o: $(OBJDIR)/resources.c
 	$(CC) $(CFLAGS) $(LINUX_CFLAGS) -Wno-overlength-strings -c $< -o $@
 endif
 
-$(OBJDIR)/%.o: src/%.c $(HDRS) build/default_conf.inc | build
+# names what is missing instead of failing deep in the compiler
+.PHONY: deps
+deps:
+	@pkg-config --exists $(LINUX_PKGS) || { \
+	    echo "Missing development files for: $$(pkg-config --short-errors --print-errors --exists $(LINUX_PKGS) 2>&1 | \
+	          grep -o "'[^']*'" | tr -d "'" | sort -u | tr '\n' ' ')"; \
+	    echo "  Fedora:        sudo dnf install gtk4-devel libadwaita-devel libX11-devel libXtst-devel libXi-devel \\"; \
+	    echo "                     libXrandr-devel libXext-devel libXfixes-devel libXrender-devel cairo-devel pango-devel"; \
+	    echo "  Debian/Ubuntu: sudo apt install libgtk-4-dev libadwaita-1-dev libx11-dev libxtst-dev libxi-dev \\"; \
+	    echo "                     libxrandr-dev libxext-dev libxfixes-dev libxrender-dev libcairo2-dev libpango1.0-dev"; \
+	    echo "  Or build without the windows and tray icon: make UI=0"; exit 1; }
+
+$(OBJDIR)/%.o: src/%.c $(HDRS) build/default_conf.inc | build deps
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(LINUX_CFLAGS) -c $< -o $@
 
 build/i3-mouse: $(OBJS)
 	$(CC) $(LDFLAGS) $(OBJS) $(LINUX_LIBS) -o $@
+
+# ---- icons, from the same drawing the app uses
+DRAW_PKGS := cairo pangocairo
+build/make-icons: packaging/linux/make-icons.c src/linux/draw.c src/linux/describe.c $(CORE) $(HDRS) \
+                  build/default_conf.inc | build
+	$(CC) $(CFLAGS) -D_GNU_SOURCE $(patsubst -I%,-isystem %,$(shell pkg-config --cflags $(DRAW_PKGS))) \
+	      packaging/linux/make-icons.c src/linux/draw.c src/linux/describe.c src/keys.c src/config.c \
+	      src/default_config.c $(shell pkg-config --libs $(DRAW_PKGS)) -lm -o $@
+
+build/icons/.done: build/make-icons
+	rm -rf build/icons
+	./build/make-icons build/icons
+	touch $@
+
+icons: build/icons/.done
+
+# ---- install: PREFIX=~/.local by default (no root needed); PREFIX=/usr for packages
+BINDIR  := $(PREFIX)/bin
+DATADIR := $(PREFIX)/share
+DEST    := $(DESTDIR)
+
+install: build/i3-mouse build/icons/.done
+	install -Dm755 build/i3-mouse "$(DEST)$(BINDIR)/i3-mouse"
+	@# an absolute Exec works whether or not BINDIR is on PATH
+	sed 's|^Exec=i3-mouse|Exec=$(BINDIR)/i3-mouse|' packaging/linux/local.i3mouse.desktop > build/local.i3mouse.desktop
+	install -Dm644 build/local.i3mouse.desktop "$(DEST)$(DATADIR)/applications/local.i3mouse.desktop"
+	install -Dm644 packaging/linux/local.i3mouse.metainfo.xml "$(DEST)$(DATADIR)/metainfo/local.i3mouse.metainfo.xml"
+	cd build/icons && find hicolor -type f -name 'local.i3mouse*' \
+	    -exec install -Dm644 {} "$(DEST)$(DATADIR)/icons/{}" \;
+ifeq ($(DESTDIR),)
+	-gtk-update-icon-cache -qtf "$(DATADIR)/icons/hicolor" 2>/dev/null
+	-update-desktop-database -q "$(DATADIR)/applications" 2>/dev/null
+	@# a copy that runs is the old build: start the new one in its place
+	@if "$(BINDIR)/i3-mouse" --quit 2>/dev/null; then sleep 0.5; setsid -f "$(BINDIR)/i3-mouse" >/dev/null 2>&1; \
+	    echo "Restarted i3-mouse."; fi
+	@echo "Installed $(BINDIR)/i3-mouse. Open i3-mouse from your app launcher, or run i3-mouse."
+endif
+
+uninstall:
+	-"$(BINDIR)/i3-mouse" --quit 2>/dev/null
+	rm -f "$(DEST)$(BINDIR)/i3-mouse" "$(DEST)$(DATADIR)/applications/local.i3mouse.desktop" \
+	      "$(DEST)$(DATADIR)/metainfo/local.i3mouse.metainfo.xml"
+	find "$(DEST)$(DATADIR)/icons/hicolor" -name 'local.i3mouse*' -delete 2>/dev/null; true
+ifeq ($(DESTDIR),)
+	@# the login entry belongs to this user's install; the config stays
+	rm -f "$${XDG_CONFIG_HOME:-$(HOME)/.config}/autostart/local.i3mouse.desktop"
+	-gtk-update-icon-cache -qtf "$(DATADIR)/icons/hicolor" 2>/dev/null
+	-update-desktop-database -q "$(DATADIR)/applications" 2>/dev/null
+endif
+
+# ---- release files: a source tarball and a Fedora RPM
+dist: | build
+	git archive --format=tar.gz --prefix=i3-mouse-$(VERSION)/ -o build/i3-mouse-$(VERSION).tar.gz HEAD
+	@echo "build/i3-mouse-$(VERSION).tar.gz"
+
+rpm: dist
+	rm -rf build/rpm
+	mkdir -p build/rpm/SOURCES build/rpm/SPECS
+	cp build/i3-mouse-$(VERSION).tar.gz build/rpm/SOURCES/
+	sed 's/@VERSION@/$(VERSION)/g' packaging/linux/i3-mouse.spec.in > build/rpm/SPECS/i3-mouse.spec
+	rpmbuild -bb --define "_topdir $(CURDIR)/build/rpm" build/rpm/SPECS/i3-mouse.spec
+	cp build/rpm/RPMS/*/i3-mouse-$(VERSION)-*.rpm build/
+	@ls build/i3-mouse-$(VERSION)-*.rpm
 endif
