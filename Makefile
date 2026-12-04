@@ -1,6 +1,7 @@
 # i3-mouse
 #   make            build the program for this OS
 #   make test       engine tests (AddressSanitizer + UBSan)
+#   make UI=0       Linux: without GTK, no tray icon or windows
 #   make app        macOS: build/i3-mouse.app, signed
 #   make install    macOS: copy the app to /Applications and open it
 #   make dmg        macOS: build/i3-mouse-VERSION.dmg
@@ -38,12 +39,24 @@ build/default_config.o: src/default_config.c build/default_conf.inc
 # SANITIZE= runs the tests without the sanitizer runtimes (Fedora: libasan, libubsan)
 SANITIZE ?= -fsanitize=address,undefined
 
+TESTS := build/test_engine
+
 build/test_engine: tests/test_engine.c $(CORE) src/*.h build/default_conf.inc | build
 	$(CC) $(CFLAGS) $(SANITIZE) tests/test_engine.c src/keys.c src/config.c \
 	      src/engine.c src/default_config.c -lm -o $@
 
-test: build/test_engine
-	./build/test_engine
+ifeq ($(UNAME),Linux)
+ifneq ($(wildcard tests/test_describe.c),)
+TESTS += build/test_describe
+build/test_describe: tests/test_describe.c src/linux/describe.c src/linux/describe.h $(CORE) src/*.h \
+                     build/default_conf.inc | build
+	$(CC) $(CFLAGS) $(SANITIZE) tests/test_describe.c src/linux/describe.c src/keys.c src/config.c \
+	      src/default_config.c -lm -o $@
+endif
+endif
+
+test: $(TESTS)
+	@for t in $(TESTS); do ./$$t || exit 1; done
 
 clean:
 	rm -rf build
@@ -141,17 +154,43 @@ shots: build/i3-mouse build/AppIcon.icns
 
 else ifeq ($(UNAME),Linux)
 # ---------------------------------------------------------------- Linux (X11)
-X11_PKGS := x11 xtst xrandr xrender xft xext xi
-PLATFORM_LIBS := $(shell pkg-config --libs $(X11_PKGS)) -lm
-PLATFORM_CFLAGS := $(CFLAGS) -D_GNU_SOURCE $(shell pkg-config --cflags $(X11_PKGS))
+# UI=1: the GTK 4 / libadwaita app with a tray icon and windows (src/linux/ui).
+# UI=0: the same backend without GTK (src/linux/ui_headless.c).
+UI        ?= 1
+LINUX_PKGS := x11 xtst xi xrandr xext xfixes xrender cairo cairo-xlib pangocairo gio-2.0 gio-unix-2.0
+ifeq ($(UI),1)
+LINUX_PKGS += gtk4 libadwaita-1
+endif
+# -isystem: warnings in the libraries' own headers are not ours to fix
+LINUX_CFLAGS := -D_GNU_SOURCE $(patsubst -I%,-isystem %,$(shell pkg-config --cflags $(LINUX_PKGS)))
+LINUX_LIBS   := -Wl,--as-needed $(shell pkg-config --libs $(LINUX_PKGS)) -lm
 
-build/i3-mouse: src/main.c $(CORE) src/x11/x11.c src/*.h build/default_config.o | build
-	$(CC) $(CFLAGS) -c src/keys.c -o build/keys.o
-	$(CC) $(CFLAGS) -c src/config.c -o build/config.o
-	$(CC) $(CFLAGS) -c src/engine.c -o build/engine.o
-	$(CC) $(CFLAGS) -c src/main.c -o build/main.o
-	$(CC) $(CFLAGS) -c src/selftest.c -o build/selftest.o
-	$(CC) $(PLATFORM_CFLAGS) -c src/x11/x11.c -o build/platform.o
-	$(CC) build/keys.o build/config.o build/engine.o build/main.o build/selftest.o build/default_config.o \
-	      build/platform.o $(PLATFORM_LIBS) -o $@
+LINUX_SRC := $(filter-out src/linux/ui_headless.c,$(wildcard src/linux/*.c))
+ifeq ($(UI),1)
+LINUX_SRC += $(wildcard src/linux/ui/*.c)
+else
+LINUX_SRC += src/linux/ui_headless.c
+endif
+OBJDIR := build/obj$(if $(filter 1,$(UI)),,-headless)
+OBJS   := $(patsubst src/%.c,$(OBJDIR)/%.o,$(CORE) src/main.c $(LINUX_SRC)) $(OBJDIR)/default_config.o
+HDRS   := $(wildcard src/*.h src/linux/*.h src/linux/ui/*.h)
+
+# icons, CSS and other files the UI loads from a GResource, when it has them
+GRESOURCE := $(if $(filter 1,$(UI)),$(wildcard src/linux/ui/resources/i3-mouse.gresource.xml))
+ifneq ($(GRESOURCE),)
+OBJS += $(OBJDIR)/resources.o
+$(OBJDIR)/resources.c: $(GRESOURCE) $(shell glib-compile-resources --generate-dependencies \
+                         --sourcedir=src/linux/ui/resources $(GRESOURCE)) | build
+	@mkdir -p $(dir $@)
+	glib-compile-resources --sourcedir=src/linux/ui/resources --generate-source --target=$@ $<
+$(OBJDIR)/resources.o: $(OBJDIR)/resources.c
+	$(CC) $(CFLAGS) $(LINUX_CFLAGS) -Wno-overlength-strings -c $< -o $@
+endif
+
+$(OBJDIR)/%.o: src/%.c $(HDRS) build/default_conf.inc | build
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LINUX_CFLAGS) -c $< -o $@
+
+build/i3-mouse: $(OBJS)
+	$(CC) $(LDFLAGS) $(OBJS) $(LINUX_LIBS) -o $@
 endif
