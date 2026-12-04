@@ -3,5 +3,9 @@
 <gresources>
   <gresource prefix="/local/i3mouse">
     <file>style.css</file>
+    <!-- own symbolic icons, so an icon theme with coloured ones (Breeze) can't
+         replace them: GtkApplication adds <prefix>/icons to the icon theme -->
+    <file>icons/scalable/actions/i3m-info-symbolic.svg</file>
+    <file>icons/scalable/actions/i3m-warning-symbolic.svg</file>
   </gresource>
 </gresources>
