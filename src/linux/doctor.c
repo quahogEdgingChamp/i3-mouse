@@ -81,8 +81,10 @@ static void compositor(void)
 
 static void monitors(void)
 {
+    /* x_read_scale never goes below 1, so a scale of 1 only says Xft.dpi is not above 96 */
     double scale = x_read_scale();
-    printf(LABEL "%g pixels per point (Xft.dpi %g)\n", "Scale", scale, scale * 96);
+    if (scale > 1) printf(LABEL "%g pixels per point (Xft.dpi %g)\n", "Scale", scale, scale * 96);
+    else printf(LABEL "1 pixel per point (Xft.dpi 96 or less, or not set)\n", "Scale");
     int ev, err, n = 0;
     XRRMonitorInfo *m = XRRQueryExtension(xdpy, &ev, &err) ? XRRGetMonitors(xdpy, xroot, True, &n) : NULL;
     if (!m || !n) {
@@ -231,9 +233,13 @@ int app_doctor(void)
     printf("\n");
     files();
 
+    /* a config that does not load is a problem too, even though i3-mouse runs on */
     const char *problem = app_problem();
-    printf("\n%s\n", problem[0] ? problem : "No problem found.");
+    bool config_broken = engine_last_error()[0] != 0;
+    printf("\n%s\n", problem[0] ? problem
+                     : config_broken ? "The config file has an error; i3-mouse runs on the built-in config."
+                                     : "No problem found.");
     if (open) XCloseDisplay(xdpy);
     xdpy = NULL;
-    return problem[0] ? 1 : 0;
+    return problem[0] || config_broken ? 1 : 0;
 }
