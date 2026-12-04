@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "../engine.h"
+#include "../platform.h"
 #include "app.h"
 
 static GApplication *gapp;
@@ -36,10 +37,19 @@ static const GActionEntry ACTIONS[] = {
     {"quit", act_quit, NULL, NULL, NULL, {0}},
 };
 
+/* A second launch activates the copy that runs; this build has no window to
+ * bring forward, so it only notes the launch. */
+static void on_activate(GApplication *a, gpointer d)
+{
+    (void)a; (void)d;
+    plat_log("i3-mouse: opened again; this build has no windows (UI=0)\n");
+}
+
 static GApplication *make_app(void)
 {
     GApplication *a = g_application_new(APP_ID, G_APPLICATION_DEFAULT_FLAGS);
     g_action_map_add_action_entries(G_ACTION_MAP(a), ACTIONS, G_N_ELEMENTS(ACTIONS), NULL);
+    g_signal_connect(a, "activate", G_CALLBACK(on_activate), NULL);
     return a;
 }
 

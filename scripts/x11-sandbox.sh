@@ -11,8 +11,11 @@
 #     -t      run snixembed, which shows StatusNotifierItem icons in i3bar
 #     -k      keep the desktop running after the command ends, until Ctrl+C
 #
-# The command sees DISPLAY and DBUS_SESSION_BUS_ADDRESS of the sandbox. Take a
-# screenshot from inside with:  import -window root shot.png
+# The command sees DISPLAY and DBUS_SESSION_BUS_ADDRESS of the sandbox, and its
+# own XDG config, state, data, cache and runtime folders, so a test never
+# writes into the real ~/.config or ~/.local. They are thrown away at the end;
+# set I3M_SANDBOX_HOME=DIR to keep them in DIR across runs. Take a screenshot
+# from inside with:  import -window root shot.png
 set -eu
 
 disp=:90 size=1600x1000 comp=0 tray=0 keep=0
@@ -23,7 +26,7 @@ while getopts d:s:ctk opt; do
     c) comp=1 ;;
     t) tray=1 ;;
     k) keep=1 ;;
-    *) sed -n '2,16s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,19s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
     esac
 done
 shift $((OPTIND - 1))
@@ -51,6 +54,14 @@ trap cleanup EXIT INT TERM
 # nothing of the real session may leak in: its i3 socket, Wayland, the launcher's ids
 unset WAYLAND_DISPLAY SWAYSOCK XAUTHORITY DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKEN
 export I3SOCK="$dir/i3.sock" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=i3
+
+# nor may anything the tests write leak out into the real home
+home=${I3M_SANDBOX_HOME:-$dir/home}
+mkdir -p "$home/config" "$home/state" "$home/data" "$home/cache" "$home/runtime"
+chmod 700 "$home/runtime"
+export XDG_CONFIG_HOME="$home/config" XDG_STATE_HOME="$home/state" XDG_DATA_HOME="$home/data" \
+       XDG_CACHE_HOME="$home/cache" XDG_RUNTIME_DIR="$home/runtime"
+unset I3MOUSE_CONFIG
 
 Xvfb "$disp" -screen 0 "${size}x24" -nolisten tcp +extension RANDR >"$dir/xvfb.log" 2>&1 &
 pids="$!"
