@@ -70,9 +70,12 @@ void x_set_problem(const char *fmt, ...)
 
 static bool trapping;
 static int trapped;
+static XErrorHandler other_error;       /* the handlers before ours, for other connections (GDK's) */
+static XIOErrorHandler other_io_error;
 
 static int on_xerror(Display *d, XErrorEvent *e)
 {
+    if (d != xdpy) return other_error ? other_error(d, e) : 0;
     if (trapping) {
         if (!trapped) trapped = e->error_code;
         return 0;
@@ -83,8 +86,32 @@ static int on_xerror(Display *d, XErrorEvent *e)
     return 0;
 }
 
+/* The server going away is how a session ends, not a crash. GDK's connection
+ * to the same server may be the one that notices first. */
+static int on_xioerror(Display *d)
+{
+    bool same_server = d == xdpy || (xdpy && !strcmp(DisplayString(d), DisplayString(xdpy)));
+    if (!same_server) return other_io_error ? other_io_error(d) : 0;
+    plat_log("i3-mouse: the X server went away\n");
+    exit(0);
+}
+
+/* Error handlers are process-wide, and GDK sets its own when it opens its
+ * display, one that ignores errors on connections it did not open: with it in
+ * place no BadAccess would reach us and conflicts would go unseen. So ours
+ * goes in last and hands other connections' errors on, and is put back
+ * before every trap in case GDK set its own again since. */
+static void claim_error_handlers(void)
+{
+    XErrorHandler e = XSetErrorHandler(on_xerror);
+    if (e != on_xerror) other_error = e;
+    XIOErrorHandler io = XSetIOErrorHandler(on_xioerror);
+    if (io != on_xioerror) other_io_error = io;
+}
+
 void x_trap_begin(void)
 {
+    claim_error_handlers();
     XSync(xdpy, False);
     trapped = 0;
     trapping = true;
@@ -158,7 +185,7 @@ bool x_open(void)
     }
     xscreen = DefaultScreen(xdpy);
     xroot = RootWindow(xdpy, xscreen);
-    XSetErrorHandler(on_xerror);
+    claim_error_handlers();
     return true;
 }
 
@@ -446,6 +473,7 @@ void plat_ticks(bool on)
 static gboolean on_quit_signal(gpointer data)
 {
     (void)data;
+    if (app_selftest) local_status = 1;   /* stopped before it finished: not a pass */
     app_quit();
     return G_SOURCE_CONTINUE;
 }
@@ -552,7 +580,6 @@ static bool setup(void)
     XSelectInput(xdpy, xroot, PropertyChangeMask | StructureNotifyMask | SubstructureNotifyMask);
     ov_init();
     if (!app_selftest) make_ident();
-    engine_set_listener(on_engine_event);
     kb_front_refresh();
     if (!app_selftest) session_start();
     return true;
@@ -582,6 +609,8 @@ int plat_main(bool keys_only)
     g_unix_signal_add(SIGINT, on_quit_signal, NULL);
     g_unix_signal_add(SIGTERM, on_quit_signal, NULL);
     g_unix_signal_add(SIGHUP, on_hup, NULL);
+    /* even when the X side can't start, the UI hears about config reloads */
+    if (!keys_only) engine_set_listener(on_engine_event);
     if (setup()) {
         add_x_source();
     } else {
