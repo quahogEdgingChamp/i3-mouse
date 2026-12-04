@@ -359,9 +359,9 @@ static void gallery(const char *scheme)
                                                  "A teal ring appears around the pointer."));
     gtk_box_append(GTK_BOX(box), widget_step_new(2, "Move the pointer", widget_keycaps_new(hjkl, 4),
                                                  "Left, down, up, right, as in <b>vim</b>."));
-    gtk_box_append(GTK_BOX(box), widget_callout_new("dialog-information-symbolic", NULL,
+    gtk_box_append(GTK_BOX(box), widget_callout_new("i3m-info-symbolic", NULL,
                                                     "Press <b>?</b> in any mode to see the keys of that mode."));
-    gtk_box_append(GTK_BOX(box), widget_callout_new("dialog-warning-symbolic", "Super+M is taken",
+    gtk_box_append(GTK_BOX(box), widget_callout_new("i3m-warning-symbolic", "Super+M is taken",
                                                     "Another program grabs it. Pick another shortcut."));
     adw_preferences_group_add(parts, box);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), parts);
