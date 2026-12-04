@@ -32,14 +32,33 @@ done
 shift $((OPTIND - 1))
 [ "${1:-}" = "--" ] && shift
 [ $# -gt 0 ] || { echo "x11-sandbox: no command given" >&2; exit 2; }
-case $disp in
+# (inside the re-run below, DISPLAY is already the sandbox's own)
+[ -n "${I3M_SANDBOX_BUS:-}" ] || case $disp in
 :0 | :0.* | "${DISPLAY:-none}") echo "x11-sandbox: $disp is a real display; pick another" >&2; exit 2 ;;
 esac
 
 # Re-run inside a private session bus, so nothing reaches the real tray or apps.
+# The bus starts no services on demand: the system's would be desktop programs
+# (portals, secret services), started with whatever DISPLAY the bus has.
 if [ -z "${I3M_SANDBOX_BUS:-}" ]; then
-    I3M_SANDBOX_BUS=1 exec dbus-run-session -- "$0" -d "$disp" -s "$size" \
-        $([ $comp = 1 ] && echo -c) $([ $tray = 1 ] && echo -t) $([ $keep = 1 ] && echo -k) -- "$@"
+    busconf=$(mktemp "${TMPDIR:-/tmp}/i3m-sandbox-bus.XXXXXX")
+    cat >"$busconf" <<'EOF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+    DISPLAY=$disp I3M_SANDBOX_BUS=$busconf exec dbus-run-session --config-file="$busconf" -- "$0" -d "$disp" \
+        -s "$size" $([ $comp = 1 ] && echo -c) $([ $tray = 1 ] && echo -t) $([ $keep = 1 ] && echo -k) -- "$@"
 fi
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/i3m-sandbox.XXXXXX")
@@ -47,12 +66,14 @@ pids=
 cleanup() {
     for p in $pids; do kill "$p" 2>/dev/null || :; done
     wait 2>/dev/null || :
-    rm -rf "$dir"
+    rm -rf "$dir" "$I3M_SANDBOX_BUS"
 }
 trap cleanup EXIT INT TERM
 
 # nothing of the real session may leak in: its i3 socket, Wayland, the launcher's ids
 unset WAYLAND_DISPLAY SWAYSOCK XAUTHORITY DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKEN
+# no accessibility bus or portals to reach on the private bus
+export GTK_A11Y=none NO_AT_BRIDGE=1 ADW_DISABLE_PORTAL=1
 export I3SOCK="$dir/i3.sock" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=i3
 
 # nor may anything the tests write leak out into the real home
