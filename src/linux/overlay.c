@@ -358,6 +358,10 @@ static void draw_sheet(void)
     double margin = CHEAT_MARGIN * scale, avoid = CHEAT_AVOID * scale;
     double x = m.x + m.w - margin - w, y = m.y + m.h - dock_reach(m) - margin - h;
     if (px >= x - avoid && px < x + w + avoid && py >= y - avoid && py < y + h + avoid) x = m.x + margin;
+    /* a sheet larger than its monitor keeps its title in view rather than
+     * spilling onto the monitor next to it */
+    x = fmax(x, m.x);
+    y = fmax(y, m.y);
     ovwin_place(&sheet, (int)lround(x), (int)lround(y), w, h);
     cairo_t *cr = ovwin_begin(&sheet);
     draw_cheatsheet(cr, c, engine_mode(), scale);
