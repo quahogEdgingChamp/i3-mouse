@@ -12,6 +12,9 @@ void ui_render(const char *dir);   /* src/macos/ui */
 void ui_doctor(void);
 void ui_uninstall(void);
 #endif
+#ifdef __linux__
+#include "linux/app.h"
+#endif
 
 static bool keys_only;
 
@@ -53,6 +56,15 @@ static void usage(FILE *f)
         "       i3-mouse --render-ui DIR   save the windows as PNG files into DIR\n"
         "       i3-mouse --uninstall       remove the login item and the permission entry\n"
 #endif
+#ifdef __linux__
+        "       i3-mouse --doctor          print what the app sees: session, display, grabs, config\n"
+        "       i3-mouse --render-ui DIR   save the windows as PNG files into DIR\n"
+        "\n"
+        "To the copy that runs:\n"
+        "       i3-mouse --mode NAME       enter a mode (default leaves it), e.g. from an i3 bindsym\n"
+        "       i3-mouse --show WHAT       open settings, help or welcome, or toggle the cheatsheet\n"
+        "       i3-mouse --pause | --resume | --quit\n"
+#endif
         "\n"
         "Config: $I3MOUSE_CONFIG, $XDG_CONFIG_HOME/i3-mouse/config or\n"
         "~/.config/i3-mouse/config; otherwise the built-in one.\n");
@@ -77,6 +89,9 @@ int main(int argc, char **argv)
 {
     const char *config_path = NULL, *render_dir = NULL;
     bool verbose = false, do_check = false, doctor = false;
+#ifdef __linux__
+    const char *remote = NULL, *remote_arg = NULL;
+#endif
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if ((!strcmp(a, "-c") || !strcmp(a, "--config")) && i + 1 < argc) config_path = argv[++i];
@@ -89,11 +104,27 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--uninstall")) { ui_uninstall(); return 0; }
         else if (!strcmp(a, "--render-ui") && i + 1 < argc) render_dir = argv[++i];
 #endif
+#ifdef __linux__
+        else if (!strcmp(a, "--doctor")) doctor = true;
+        else if (!strcmp(a, "--render-ui") && i + 1 < argc) render_dir = argv[++i];
+        else if (!strcmp(a, "--mode") && i + 1 < argc) { remote = "mode"; remote_arg = argv[++i]; }
+        else if (!strcmp(a, "--show") && i + 1 < argc) { remote = "show"; remote_arg = argv[++i]; }
+        else if (!strcmp(a, "--pause")) remote = "pause";
+        else if (!strcmp(a, "--resume")) remote = "resume";
+        else if (!strcmp(a, "--quit")) remote = "quit";
+#endif
         else if (!strcmp(a, "--print-config")) { fputs(config_default_text(), stdout); return 0; }
         else if (!strcmp(a, "--version")) { puts("i3-mouse " I3M_VERSION); return 0; }
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
         else { usage(stderr); return 2; }
     }
+#ifdef __linux__
+    if (remote) {
+        if (ui_remote(remote, remote_arg) == 0) return 0;
+        fprintf(stderr, "i3-mouse is not running\n");
+        return 1;
+    }
+#endif
     if (keys_only) {
         fprintf(stderr, "Press keys; Ctrl+C to stop. Hold J, K, L to see which modifier your board sends.\n");
         return plat_main(true);
@@ -111,6 +142,9 @@ int main(int argc, char **argv)
 #ifdef __APPLE__
     if (doctor) { ui_doctor(); return 0; }
     if (render_dir) { ui_render(render_dir); return 0; }
+#elif defined __linux__
+    if (doctor) return app_doctor();
+    if (render_dir) return ui_render(render_dir);
 #else
     (void)doctor; (void)render_dir;
 #endif
