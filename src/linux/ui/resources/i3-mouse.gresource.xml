@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AdwApplication loads style.css from the app's resource path by itself. -->
+<gresources>
+  <gresource prefix="/local/i3mouse">
+    <file>style.css</file>
+  </gresource>
+</gresources>

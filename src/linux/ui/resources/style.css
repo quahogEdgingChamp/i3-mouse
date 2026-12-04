@@ -1,0 +1,93 @@
+/* The look of i3-mouse on Linux: libadwaita with the brand teal as accent.
+ * AdwApplication loads this from the GResource at startup. */
+
+:root {
+  --accent-bg-color: #4cc3bc;
+  --accent-fg-color: rgb(0 0 0 / 80%);
+  /* teal text and links: 4.9:1 on the light window background */
+  --accent-color: #1f7a74;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --accent-color: #4cc3bc;
+  }
+}
+
+/* ---- keycaps (widget_keycap_new) ---- */
+
+.keycap {
+  padding: 1px 6px;
+  min-width: 10px;
+  min-height: 18px;
+  border-radius: 5px;
+  background-color: alpha(currentColor, 0.07);
+  box-shadow: inset 0 0 0 1px alpha(currentColor, 0.16);
+  font-size: 0.9em;
+  font-weight: 500;
+  font-feature-settings: "tnum";
+}
+
+.keycap.prominent {
+  background-color: alpha(var(--accent-bg-color), 0.18);
+  box-shadow: inset 0 0 0 1px alpha(var(--accent-bg-color), 0.6);
+}
+
+/* ---- the sidebar of Settings and Help (widget_sidebar_new) ---- */
+
+.i3m-sidebar > row image {
+  color: alpha(currentColor, 0.7);
+}
+
+.i3m-sidebar > row:selected {
+  background-color: alpha(var(--accent-bg-color), 0.18);
+}
+
+.i3m-sidebar > row:selected:hover {
+  background-color: alpha(var(--accent-bg-color), 0.24);
+}
+
+.i3m-sidebar > row:selected image {
+  color: var(--accent-color);
+}
+
+.i3m-sidebar > row:selected label {
+  font-weight: 600;
+}
+
+/* ---- help and welcome parts ---- */
+
+.callout {
+  padding: 12px;
+  border-radius: 10px;
+  background-color: alpha(var(--accent-bg-color), 0.1);
+  box-shadow: inset 0 0 0 1px alpha(var(--accent-bg-color), 0.28);
+}
+
+.callout > image {
+  color: var(--accent-color);
+  margin-top: 1px;
+}
+
+.step-number {
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 999px;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+  font-size: 0.85em;
+  font-weight: 800;
+}
+
+/* ---- status dot (widget_status_dot_new) ---- */
+
+.status-dot {
+  min-width: 9px;
+  min-height: 9px;
+  border-radius: 999px;
+}
+
+.status-dot.ready { background-color: var(--success-bg-color); }
+.status-dot.paused { background-color: alpha(currentColor, 0.35); }
+.status-dot.attention { background-color: #e3a84a; }
+.status-dot.problem { background-color: var(--error-bg-color); }
