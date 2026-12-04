@@ -16,6 +16,12 @@ VERSION := $(shell sed -n 's/^\#define I3M_VERSION "\(.*\)"/\1/p' src/version.h)
 CORE    := src/keys.c src/config.c src/engine.c src/selftest.c
 UNAME   := $(shell uname -s)
 
+# glibc hides POSIX and XSI names (strtok_r, M_SQRT1_2) under strict -std=c11;
+# macOS shows them by default
+ifeq ($(UNAME),Linux)
+CFLAGS  += -D_DEFAULT_SOURCE
+endif
+
 .PHONY: all test clean app install uninstall dmg release shots
 
 all: build/i3-mouse
@@ -29,8 +35,11 @@ build/default_conf.inc: config/default.conf | build
 build/default_config.o: src/default_config.c build/default_conf.inc
 	$(CC) $(CFLAGS) $(ARCHFLAGS) -c $< -o $@
 
+# SANITIZE= runs the tests without the sanitizer runtimes (Fedora: libasan, libubsan)
+SANITIZE ?= -fsanitize=address,undefined
+
 build/test_engine: tests/test_engine.c $(CORE) src/*.h build/default_conf.inc | build
-	$(CC) $(CFLAGS) -fsanitize=address,undefined tests/test_engine.c src/keys.c src/config.c \
+	$(CC) $(CFLAGS) $(SANITIZE) tests/test_engine.c src/keys.c src/config.c \
 	      src/engine.c src/default_config.c -lm -o $@
 
 test: build/test_engine

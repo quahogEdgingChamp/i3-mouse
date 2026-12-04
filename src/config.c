@@ -381,13 +381,16 @@ static void parse_line(parser *p, char *line)
         char value[LINE_MAX_LEN];
         snprintf(value, sizeof value, "%s", trim(rest));
         substitute_vars(p, value);
+        size_t nlen = strlen(var), vlen = strlen(value);
+        if (nlen >= sizeof p->vars[0].name) { fail(p, "set: variable name too long: %s", var); return; }
+        if (vlen >= sizeof p->vars[0].value) { fail(p, "set %s: value too long", var); return; }
         for (int i = 0; i < p->nvars; i++)
             if (!strcmp(p->vars[i].name, var)) {
-                snprintf(p->vars[i].value, sizeof p->vars[i].value, "%s", value);
+                memcpy(p->vars[i].value, value, vlen + 1);
                 return;
             }
-        snprintf(p->vars[p->nvars].name, sizeof p->vars[0].name, "%s", var);
-        snprintf(p->vars[p->nvars].value, sizeof p->vars[0].value, "%s", value);
+        memcpy(p->vars[p->nvars].name, var, nlen + 1);
+        memcpy(p->vars[p->nvars].value, value, vlen + 1);
         p->nvars++;
         return;
     }
