@@ -127,6 +127,10 @@ static void test_config_errors(void)
     CHECK(!config_parse("frobnicate 3\n", &c, err, sizeof err));
     CHECK(config_parse("set $m Ctrl\nset $mm $m+Alt\nbindsym $mm+x nop # comment\n", &c, err, sizeof err));
     CHECK(c.nbinds == 1 && c.binds[0].mods == (MOD_CTRL | MOD_ALT) && c.binds[0].key == KEY_X);
+    /* a variable that would not fit is an error, not silently cut short */
+    char longset[300];
+    snprintf(longset, sizeof longset, "set $v %0200d\n", 0);
+    CHECK(!config_parse(longset, &c, err, sizeof err) && strstr(err, "too long") != NULL);
     /* a later binding for the same chord wins */
     CHECK(config_parse("bindsym x nop\nbindsym x reload\n", &c, err, sizeof err));
     CHECK(c.nbinds == 1 && c.binds[0].cmds[0].type == CMD_RELOAD);
