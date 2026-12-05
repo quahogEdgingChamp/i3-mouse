@@ -732,43 +732,61 @@ const char *model_exec_line(void)
 
 /* ---------------------------------------------------------------- files */
 
+/* What a launch reports back to: the widget that asked, as long as it lives. */
+typedef struct {
+    GWeakRef          from;
+    model_open_failed failed;
+    char             *what;      /* "the config file" */
+    bool              folder;
+} launch;
+
 static void launched(GObject *source, GAsyncResult *res, gpointer data)
 {
+    launch *l = data;
     GError *err = NULL;
-    bool folder = GPOINTER_TO_INT(data);
-    bool ok = folder ? gtk_file_launcher_open_containing_folder_finish(GTK_FILE_LAUNCHER(source), res, &err)
-                     : gtk_file_launcher_launch_finish(GTK_FILE_LAUNCHER(source), res, &err);
-    if (!ok) {
-        if (!g_error_matches(err, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED))
-            g_message("i3-mouse: can't open the file: %s", err->message);
-        g_error_free(err);
+    bool ok = l->folder ? gtk_file_launcher_open_containing_folder_finish(GTK_FILE_LAUNCHER(source), res, &err)
+                        : gtk_file_launcher_launch_finish(GTK_FILE_LAUNCHER(source), res, &err);
+    if (!ok && !g_error_matches(err, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED)) {
+        g_message("i3-mouse: can't open %s: %s", l->what, err->message);
+        g_autoptr(GtkWidget) from = g_weak_ref_get(&l->from);
+        g_autofree char *message = g_strdup_printf("Couldn't open %s", l->what);
+        if (from && l->failed) l->failed(from, message);
     }
+    g_clear_error(&err);
+    g_weak_ref_clear(&l->from);
+    g_free(l->what);
+    g_free(l);
 }
 
-static void open_path(GtkWindow *parent, const char *path, bool folder)
+static void open_path(GtkWidget *from, model_open_failed failed, const char *what, const char *path, bool folder)
 {
+    launch *l = g_new0(launch, 1);
+    *l = (launch){.failed = failed, .what = g_strdup(what), .folder = folder};
+    g_weak_ref_init(&l->from, from);
+    GtkRoot *root = from ? gtk_widget_get_root(from) : NULL;
+    GtkWindow *parent = GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL;
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_autoptr(GtkFileLauncher) launcher = gtk_file_launcher_new(file);
-    if (folder) gtk_file_launcher_open_containing_folder(launcher, parent, NULL, launched, GINT_TO_POINTER(1));
-    else gtk_file_launcher_launch(launcher, parent, NULL, launched, GINT_TO_POINTER(0));
+    if (folder) gtk_file_launcher_open_containing_folder(launcher, parent, NULL, launched, l);
+    else gtk_file_launcher_launch(launcher, parent, NULL, launched, l);
 }
 
-void model_open_config(GtkWindow *parent)
+void model_open_config(GtkWidget *from, model_open_failed failed)
 {
     store_ensure_file();
-    open_path(parent, store_path(), false);
+    open_path(from, failed, "the config file", store_path(), false);
 }
 
-void model_reveal_config(GtkWindow *parent)
+void model_reveal_config(GtkWidget *from, model_open_failed failed)
 {
     store_ensure_file();
-    open_path(parent, store_path(), true);
+    open_path(from, failed, "the config folder", store_path(), true);
 }
 
-void model_open_log(GtkWindow *parent)
+void model_open_log(GtkWidget *from, model_open_failed failed)
 {
     const char *log = app_log_path();
-    if (log[0]) open_path(parent, log, false);
+    if (log[0]) open_path(from, failed, "the log", log, false);
 }
 
 /* ---------------------------------------------------------------- diagnostics */
@@ -934,6 +952,7 @@ void model_capture_stop(void)
 }
 
 capture_purpose model_capture_purpose(void) { return purpose; }
+GtkWidget *model_capture_owner(void) { return purpose == CAPTURE_NONE ? NULL : owner_widget; }
 
 int model_capture_events(const capture_event **out)
 {

@@ -15,13 +15,13 @@ static void add(GtkWidget *group, GtkWidget *row) { adw_preferences_group_add(AD
 static void open_config(GtkButton *b, gpointer data)
 {
     (void)data;
-    model_open_config(settings_window_of(GTK_WIDGET(b)));
+    model_open_config(GTK_WIDGET(b), settings_toast);
 }
 
 static void reveal_config(GtkButton *b, gpointer data)
 {
     (void)data;
-    model_reveal_config(settings_window_of(GTK_WIDGET(b)));
+    model_reveal_config(GTK_WIDGET(b), settings_toast);
 }
 
 static void reload_config(GtkButton *b, gpointer data)
@@ -290,7 +290,7 @@ static void config_follow(gpointer data)
     g_autofree char *escaped = g_markup_escape_text(m->config_error, -1);
     g_autofree char *text =
         g_strdup_printf("%s\ni3-mouse keeps the settings that last loaded until it is fixed.", escaped);
-    g->error = widget_callout_new("i3m-warning-symbolic", "Your config has an error", text);
+    g->error = widget_warning_new("Your config has an error", text);
     gtk_box_append(GTK_BOX(g->error_box), g->error);
 }
 
@@ -298,9 +298,10 @@ static void reset_chosen(AdwAlertDialog *d, const char *response, gpointer data)
 {
     (void)d;
     if (strcmp(response, "reset")) return;
-    store_reset_to_defaults();
+    bool reset = store_reset_to_defaults();
     model_refresh();
-    settings_toast(data, "Back to the built-in settings; the old file is config.bak");
+    /* a refusal shows in the error banner already */
+    if (reset) settings_toast(data, "Back to the built-in settings; the old file is config.bak");
 }
 
 static void reset_clicked(GtkWidget *b, gpointer data)
@@ -465,7 +466,7 @@ static void copy_diagnostics(GtkButton *b, gpointer data)
 static void open_log(GtkButton *b, gpointer data)
 {
     (void)data;
-    model_open_log(settings_window_of(GTK_WIDGET(b)));
+    model_open_log(GTK_WIDGET(b), settings_toast);
 }
 
 static GtkWidget *diagnostics_group_new(void)

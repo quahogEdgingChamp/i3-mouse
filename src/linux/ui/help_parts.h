@@ -25,6 +25,8 @@ GtkWidget *part_text(const char *markup);
 /* The same, dimmed: the note under a paragraph. */
 GtkWidget *part_note(const char *markup);
 GtkWidget *part_live_text(part_text_fn fn, bool dim);
+/* A warning callout (widget_warning_new) with live text; hidden while the text is "". */
+GtkWidget *part_live_warning(const char *title, part_text_fn fn);
 /* Keys as caps side by side. `spec` is display chords separated by spaces:
  * "H J K L", "Esc I Q Super+M". */
 GtkWidget *part_keys(const char *spec);
