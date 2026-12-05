@@ -20,6 +20,8 @@ BuildRequires:  pkgconfig(xi)
 BuildRequires:  pkgconfig(xrandr)
 BuildRequires:  pkgconfig(xrender)
 BuildRequires:  pkgconfig(xtst)
+BuildRequires:  pkgconfig(xcb)
+BuildRequires:  pkgconfig(xcb-screensaver)
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
 Requires:       hicolor-icon-theme
