@@ -158,3 +158,16 @@ glib 2.88.4, gtk4 4.22.5, libadwaita 1.9.4, cairo 1.18.6, pango 1.57.1.
 - dbus-run-session reads the system's service files, so a test bus can start real
   desktop services (portals, ksecretd) with the real DISPLAY: give it a config with
   no service folders (verified).
+
+## Forgejo 15.0.7 · push mirror to GitHub
+- `POST /repos/{owner}/{repo}/push_mirrors` with `use_ssh: true` makes Forgejo
+  generate an ed25519 key and return its `public_key`; add that to GitHub as a
+  write deploy key (`gh repo deploy-key add --allow-write`) and the mirror needs
+  no personal token. The stored address is shown without `git@`; pushes still work.
+  The server's own /swagger.v1.json (CreatePushMirrorOption) · checked 2026-12-05
+- `sync_on_commit: true` pushes after every push to Forgejo; `POST
+  .../push_mirrors-sync` forces one. It mirrors branches and tags only, not releases.
+  Local test, GitHub refs identical after a sync · checked 2026-12-05
+- A release asset downloads from its `browser_download_url` with basic auth;
+  `GET .../releases/{id}/assets/{id}` returns the asset's JSON, not the file.
+  Local test · checked 2026-12-05

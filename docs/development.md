@@ -149,6 +149,11 @@ removes it all, however it ends. Take screenshots inside with
 3. On Linux, `make dist` and `make rpm` build the source tarball and the Fedora
    package for the same version; `scripts/release.sh` uploads only the DMG, so
    attach those to the release by hand.
+4. The public GitHub repository is a push mirror of the Forgejo one: every push
+   to Forgejo goes on to GitHub, commits and tags alike, so push only to
+   Forgejo. A mirror doesn't carry releases; once the tag has arrived, copy the
+   release with `gh release create vVERSION FILES --repo OWNER/i3-mouse
+   --verify-tag --title "i3-mouse VERSION" --notes-file NOTES`.
 
 ## Robustness notes
 
