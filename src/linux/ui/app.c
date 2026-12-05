@@ -237,6 +237,14 @@ bool ui_claim(void)
     return true;
 }
 
+static char *show_on_start;
+
+void ui_show_on_start(const char *what)
+{
+    g_free(show_on_start);
+    show_on_start = g_strdup(what);
+}
+
 void ui_start(void)
 {
     model_refresh();
@@ -244,6 +252,10 @@ void ui_start(void)
     icons_install();
     tray_start();
     if (model_setup_needed()) ui_show(UI_WINDOW_WELCOME);
+    if (show_on_start) {
+        g_action_group_activate_action(G_ACTION_GROUP(app), "show", g_variant_new_string(show_on_start));
+        g_clear_pointer(&show_on_start, g_free);
+    }
 }
 
 int ui_run(void)
