@@ -183,7 +183,7 @@ char *model_diagnostics(void);                               /* for "Copy diagno
 void  model_copy_diagnostics(void);                          /* to the clipboard */
 
 /* ---- key capture, for the shortcut recorder and the key viewer ----
- * Stops by itself when the window holding `owner` closes; viewing also when
+ * Stops by itself when `owner` is destroyed or its window closes; viewing also when
  * that window stops being active. */
 
 typedef enum { CAPTURE_NONE, CAPTURE_RECORDING, CAPTURE_VIEWING } capture_purpose;

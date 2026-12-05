@@ -99,7 +99,9 @@ static double slider_position(const slider *s, double v)
 static double slider_value(const slider *s, double pos)
 {
     double v = s->mapping == SLIDER_LINEAR ? pos : s->min * pow(s->max / s->min, pos / LOG_STEPS);
-    v = round(v / s->step) * s->step;
+    /* round to the step, then to its decimals: 3 * 0.1 is 0.30000000000000004 */
+    double scale = pow(10, s->decimals);
+    v = round(round(v / s->step) * s->step * scale) / scale;
     return fmin(fmax(v, s->min), s->max);
 }
 
@@ -122,7 +124,9 @@ static void slider_follow(gpointer data)
 {
     slider *s = data;
     double v = model_number(s->setting);
-    if (slider_value(s, gtk_range_get_value(s->scale)) != v) {
+    /* within half a step it is where it should be; moving it would make the
+     * thumb jump under the pointer when a reload lands mid-drag */
+    if (fabs(slider_value(s, gtk_range_get_value(s->scale)) - v) >= s->step / 2) {
         s->updating = true;
         gtk_range_set_value(s->scale, slider_position(s, v));
         s->updating = false;
@@ -315,46 +319,56 @@ typedef struct {
     void        (*set)(int index, gpointer data);
     gpointer      data;
     AdwComboRow  *row;
+    GtkStringList *list;
+    guint         n;              /* the caller's labels; one more while the value is none of them */
     bool          updating;
 } combo_row;
+
+#define COMBO_OTHER "Set in config file"
 
 static void combo_chosen(GObject *o, GParamSpec *p, gpointer data)
 {
     (void)o; (void)p;
     combo_row *c = data;
     guint i = adw_combo_row_get_selected(c->row);
-    if (!c->updating && i != GTK_INVALID_LIST_POSITION) c->set((int)i, c->data);
+    if (!c->updating && i < c->n) c->set((int)i, c->data);
 }
 
-static void combo_follow(gpointer data)
+/* A value that is none of the choices (Ctrl+Shift written by hand) shows as
+ * one more choice, "Set in config file", so that picking any real one writes
+ * it. A combo row always has a choice selected, so it can't show none. */
+static void combo_show(combo_row *c)
 {
-    combo_row *c = data;
     int i = c->get(c->data);
-    if (i < 0 || (guint)i == adw_combo_row_get_selected(c->row)) return;
+    bool known = i >= 0 && (guint)i < c->n;
+    guint want = known ? (guint)i : c->n;
+    bool other = g_list_model_get_n_items(G_LIST_MODEL(c->list)) > c->n;
     c->updating = true;
-    adw_combo_row_set_selected(c->row, (guint)i);
+    if (!known && !other) gtk_string_list_append(c->list, COMBO_OTHER);
+    if (adw_combo_row_get_selected(c->row) != want) adw_combo_row_set_selected(c->row, want);
+    if (known && other) gtk_string_list_remove(c->list, c->n);
     c->updating = false;
 }
+
+static void combo_follow(gpointer data) { combo_show(data); }
 
 GtkWidget *widget_combo_row_new(const char *title, const char *subtitle, const char *const *labels, int n,
                                 int (*get)(gpointer data), void (*set)(int index, gpointer data), gpointer data)
 {
     combo_row *c = g_new0(combo_row, 1);
-    *c = (combo_row){get, set, data, NULL, false};
+    *c = (combo_row){get, set, data, NULL, gtk_string_list_new(NULL), (guint)MAX(n, 0), false};
     GtkWidget *row = adw_combo_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
     if (subtitle) adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle);
     c->row = ADW_COMBO_ROW(row);
     g_object_set_data_full(G_OBJECT(row), "i3m-combo", c, g_free);
 
-    GtkStringList *list = gtk_string_list_new(NULL);
-    for (int i = 0; i < n; i++) gtk_string_list_append(list, labels[i]);
+    for (int i = 0; i < n; i++) gtk_string_list_append(c->list, labels[i]);
     c->updating = true;
-    adw_combo_row_set_model(c->row, G_LIST_MODEL(list));
-    g_object_unref(list);
-    int i = get(data);
-    if (i >= 0 && i < n) adw_combo_row_set_selected(c->row, (guint)i);
+    adw_combo_row_set_model(c->row, G_LIST_MODEL(c->list));   /* the row keeps the list alive */
     c->updating = false;
+    g_object_unref(c->list);
+    combo_show(c);
     g_signal_connect(row, "notify::selected", G_CALLBACK(combo_chosen), c);
     model_listen_widget(row, combo_follow, c);
     return row;
@@ -367,7 +381,7 @@ static int modifier_get(gpointer data)
     unsigned bits = model_modifier((model_setting)GPOINTER_TO_INT(data));
     for (size_t i = 0; i < G_N_ELEMENTS(MODIFIER_BITS); i++)
         if (MODIFIER_BITS[i] == bits) return (int)i;
-    return 0;
+    return -1;
 }
 
 static void modifier_set(int index, gpointer data)
@@ -442,7 +456,13 @@ static GtkListBoxRow *find_row(GtkWidget *list, const char *id)
 void widget_sidebar_select(GtkWidget *list, const char *id)
 {
     GtkListBoxRow *row = find_row(list, id);
-    if (row) gtk_list_box_select_row(GTK_LIST_BOX(list), row);
+    if (!row) return;
+    if (row != gtk_list_box_get_selected_row(GTK_LIST_BOX(list))) {
+        gtk_list_box_select_row(GTK_LIST_BOX(list), row);   /* row-selected calls on_select */
+        return;
+    }
+    sidebar *s = g_object_get_data(G_OBJECT(list), "i3m-sidebar");
+    if (s->on_select) s->on_select(id, s->data);
 }
 
 const char *widget_sidebar_selected(GtkWidget *list) { return row_id(gtk_list_box_get_selected_row(GTK_LIST_BOX(list))); }
