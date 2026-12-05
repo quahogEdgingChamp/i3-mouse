@@ -258,14 +258,22 @@ static GtkLabel *code_label(GtkWidget *code)
     return GTK_LABEL(gtk_viewport_get_child(GTK_VIEWPORT(viewport)));
 }
 
-void part_code_wrap(GtkWidget *code)
+void part_code_set(GtkWidget *code, const char *text)
 {
-    gtk_label_set_wrap(code_label(code), TRUE);
-    gtk_label_set_wrap_mode(code_label(code), PANGO_WRAP_WORD_CHAR);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(code), GTK_POLICY_NEVER, GTK_POLICY_NEVER);
+    if (strcmp(gtk_label_get_text(code_label(code)), text)) gtk_label_set_text(code_label(code), text);
 }
 
-void part_code_set(GtkWidget *code, const char *text) { gtk_label_set_text(code_label(code), text); }
+static void live_code_follow(gpointer data)
+{
+    live *l = data;
+    g_autofree char *text = l->fn();
+    part_code_set(l->target, text);
+}
+
+GtkWidget *part_live_code(GtkWidget *parent, part_text_fn fn)
+{
+    return live_new(part_code(parent, ""), fn, live_code_follow);
+}
 
 static void copied(gpointer data)
 {
@@ -284,7 +292,7 @@ static void copy_code(GtkButton *b, gpointer code)
 GtkWidget *part_copy_button(GtkWidget *code)
 {
     GtkWidget *b = gtk_button_new_with_label("Copy");
-    gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(b, GTK_ALIGN_START);
     g_signal_connect(b, "clicked", G_CALLBACK(copy_code), code);
     return b;
 }

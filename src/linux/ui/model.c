@@ -92,15 +92,26 @@ static void values_from_config(const config *c, settings_values *v)
         snprintf(v->exclude_apps[i], sizeof v->exclude_apps[i], "%s", c->exclude_apps[i]);
 }
 
+/* The built-in config, parsed once; NULL if it does not parse. */
+static const config *default_config(void)
+{
+    static config c;   /* large: not on the stack */
+    static bool done, ok;
+    if (!done) {
+        char err[256];
+        ok = config_parse(config_default_text(), &c, err, sizeof err);
+        if (!ok) g_warning("i3-mouse: the built-in config does not parse: %s", err);
+        done = true;
+    }
+    return ok ? &c : NULL;
+}
+
 const settings_values *model_defaults(void)
 {
     static settings_values d;
     static bool done;
     if (!done) {
-        static config c;   /* large: not on the stack */
-        char err[256];
-        if (config_parse(config_default_text(), &c, err, sizeof err)) values_from_config(&c, &d);
-        else g_warning("i3-mouse: the built-in config does not parse: %s", err);
+        if (default_config()) values_from_config(default_config(), &d);
         done = true;
     }
     return &d;
@@ -472,6 +483,73 @@ bool model_activation_taken(void)
     for (int i = 0; i < M.nconflicts; i++)
         if (!g_ascii_strcasecmp(M.conflicts[i], chord)) return true;
     return false;
+}
+
+/* A chord every app (or the desktop) uses: copy, paste, undo, quit, close,
+ * preferences, switching the input method. The list of ShortcutRules in
+ * SettingsPanes.swift, with Ctrl where the Mac has Command. */
+static bool reserved_chord(keyid key, unsigned mods)
+{
+    static const keyid CTRL_KEYS[] = {KEY_Q, KEY_W, KEY_TAB, KEY_SPACE, KEY_C, KEY_V, KEY_X,
+                                      KEY_Z, KEY_A, KEY_S, KEY_H, KEY_GRAVE, KEY_COMMA};
+    if (mods == (MOD_CTRL | MOD_ALT) && key == KEY_SPACE) return true;
+    if (mods != MOD_CTRL) return false;
+    for (size_t i = 0; i < G_N_ELEMENTS(CTRL_KEYS); i++)
+        if (CTRL_KEYS[i] == key) return true;
+    return false;
+}
+
+const char *model_shortcut_problem(const char *mode, keyid key, unsigned mods)
+{
+    static char message[160];
+    char chord[64];
+    describe_chord(key, mods, chord, sizeof chord);
+    bool function_key = key >= KEY_F1 && key <= KEY_F12;
+    bool hint = !strcmp(mode, "hint");
+    keyid k;
+    unsigned m;
+    if (!(mods & (MOD_SUPER | MOD_CTRL)) && !function_key)
+        return "Use Super or Ctrl in it (Alt and Shift alone type characters), or an F key.";
+    if (reserved_chord(key, mods)) {
+        snprintf(message, sizeof message, "%s belongs to the desktop or every app. Pick another.", chord);
+        return message;
+    }
+    if (model_activation(hint ? "normal" : "hint", &k, &m) && k == key && m == mods) {
+        snprintf(message, sizeof message, "%s already starts %s.", chord, hint ? "mouse mode" : "hint mode");
+        return message;
+    }
+    /* i3-mouse grabs its own chord, so that one always looks taken */
+    bool current = model_activation(mode, &k, &m) && k == key && m == mods;
+    if (!current && !app_chord_free(key, mods)) {
+        snprintf(message, sizeof message, "%s is used by another program, probably an i3 binding.", chord);
+        return message;
+    }
+    return NULL;
+}
+
+/* The X keysym of a key, as i3 names it: the config's names are keysyms,
+ * except those of the modifier keys. */
+static const char *i3_keysym(keyid key)
+{
+    static const struct { keyid key; const char *name; } DIFFERENT[] = {
+        {KEY_LSHIFT, "Shift_L"}, {KEY_RSHIFT, "Shift_R"}, {KEY_LCTRL, "Control_L"}, {KEY_RCTRL, "Control_R"},
+        {KEY_LALT, "Alt_L"}, {KEY_RALT, "Alt_R"}, {KEY_LSUPER, "Super_L"}, {KEY_RSUPER, "Super_R"},
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(DIFFERENT); i++)
+        if (DIFFERENT[i].key == key) return DIFFERENT[i].name;
+    return key_name(key);
+}
+
+char *model_i3_binding(const char *mode)
+{
+    keyid key = KEY_M;
+    unsigned mods = MOD_SUPER;
+    const config *d = default_config();
+    if (!model_activation(mode, &key, &mods) && d) describe_activation(d, mode, &key, &mods);
+    /* Mod4, not $mod: i3's own config may set $mod to Alt */
+    return g_strdup_printf("bindsym %s%s%s%s%s %s --mode %s", mods & MOD_SUPER ? "Mod4+" : "",
+                           mods & MOD_CTRL ? "Control+" : "", mods & MOD_ALT ? "Mod1+" : "",
+                           mods & MOD_SHIFT ? "Shift+" : "", i3_keysym(key), model_exec_line(), mode);
 }
 
 /* ---------------------------------------------------------------- status */

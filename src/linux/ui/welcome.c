@@ -69,7 +69,10 @@ static GtkWidget *try_new(void)
 static void login_toggled(GtkCheckButton *button, gpointer data)
 {
     welcome *w = data;
-    if (!w->updating) model_set_open_at_login(gtk_check_button_get_active(button));
+    bool on = gtk_check_button_get_active(button);
+    /* follow() putting back what a refused change kept: no new change, and
+     * setting it again would clear the error that says why */
+    if (!w->updating && on != model_open_at_login()) model_set_open_at_login(on);
 }
 
 static void show_help(GtkButton *b, gpointer data)
@@ -102,11 +105,8 @@ static GtkWidget *exec_note_new(welcome *w)
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_box_append(GTK_BOX(box), part_note("i3 does not start login items by itself. Add this line to your i3 "
                                            "config:"));
-    GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    w->exec_line = part_code(line, "");
-    part_code_wrap(w->exec_line);
-    gtk_box_append(GTK_BOX(line), part_copy_button(w->exec_line));
-    gtk_box_append(GTK_BOX(box), line);
+    w->exec_line = part_code(box, "");
+    part_add(box, part_copy_button(w->exec_line));
     return box;
 }
 

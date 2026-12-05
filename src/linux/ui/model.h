@@ -136,6 +136,15 @@ bool model_can_edit_shortcut(const char *variable);
 void model_set_shortcut(const char *variable, keyid key, unsigned mods);
 /* Another program grabs the chord that starts mouse mode. */
 bool model_activation_taken(void);
+/* Why `key`+`mods` can't be the chord that starts `mode` ("normal" or "hint"),
+ * or NULL when it can. A mode shortcut fires everywhere, so it must not type
+ * text, take a shortcut every app has, start the other mode, or be grabbed by
+ * another program. The message lives until the next call. */
+const char *model_shortcut_problem(const char *mode, keyid key, unsigned mods);
+/* The i3 config line that makes i3 start `mode` with its chord: "bindsym
+ * Mod4+m exec --no-startup-id i3-mouse --mode normal". The built-in chord when
+ * the config has none. g_free it. */
+char *model_i3_binding(const char *mode);
 
 /* ---- status ---- */
 

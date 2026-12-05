@@ -67,7 +67,7 @@ static GtkWidget *status_group_new(void)
 
 /* One of the two chords that start a mode, kept in `set $toggle` / `set $hints`. */
 typedef struct {
-    const char   *variable, *mode, *other_mode, *mode_words;   /* "$toggle", "normal", "hint", "mouse mode" */
+    const char   *variable, *mode, *mode_words;   /* "$toggle", "normal", "mouse mode" */
     AdwActionRow *row;
     GtkWidget    *button;       /* records a new chord; shows the current one */
     GtkWidget    *fixed;        /* the chord, when the config can't be edited here */
@@ -87,47 +87,6 @@ static bool is_recording(const shortcut_row *s)
     return recording == s && model_capture_purpose() == CAPTURE_RECORDING;
 }
 
-/* A recorded chord that belongs to every app on Linux: copy, paste, undo, ... */
-static bool app_chord(keyid key, unsigned mods)
-{
-    static const keyid CTRL_KEYS[] = {KEY_C, KEY_V, KEY_X, KEY_Z, KEY_A, KEY_S, KEY_Q, KEY_W, KEY_TAB};
-    if (mods != MOD_CTRL) return false;
-    for (size_t i = 0; i < G_N_ELEMENTS(CTRL_KEYS); i++)
-        if (CTRL_KEYS[i] == key) return true;
-    return false;
-}
-
-/* What is wrong with a recorded chord, or false when it can be used. A mode
- * shortcut fires everywhere, so it must not type text, take a shortcut every
- * app has, start the other mode, or be grabbed by another program, which then
- * gets it first. */
-static bool shortcut_problem(const shortcut_row *s, keyid key, unsigned mods, char *out, size_t len)
-{
-    char chord[64];
-    describe_chord(key, mods, chord, sizeof chord);
-    bool function_key = key >= KEY_F1 && key <= KEY_F12;
-    keyid k;
-    unsigned m;
-    if (!(mods & (MOD_SUPER | MOD_CTRL)) && !function_key) {
-        snprintf(out, len, "Use Super or Ctrl in it (Alt and Shift alone type characters), or an F key.");
-        return true;
-    }
-    if (app_chord(key, mods)) {
-        snprintf(out, len, "%s belongs to every app. Pick another.", chord);
-        return true;
-    }
-    if (model_activation(s->other_mode, &k, &m) && k == key && m == mods) {
-        snprintf(out, len, "%s already starts %s.", chord, !strcmp(s->other_mode, "hint") ? "hint mode" : "mouse mode");
-        return true;
-    }
-    bool current = model_activation(s->mode, &k, &m) && k == key && m == mods;
-    if (!current && !app_chord_free(key, mods)) {
-        snprintf(out, len, "%s is used by another program, probably an i3 binding.", chord);
-        return true;
-    }
-    return false;
-}
-
 /* Another program grabs the chord that starts this mode: it is in the
  * backend's conflicts, as the config writes it. */
 static bool chord_taken(const char *mode, char *label, size_t len)
@@ -145,26 +104,6 @@ static bool chord_taken(const char *mode, char *label, size_t len)
         }
     }
     return false;
-}
-
-/* The i3 binding that starts the mode instead: i3 has the chord anyway, so it
- * can hand it on. "bindsym $mod+Shift+m exec --no-startup-id i3-mouse --mode hint". */
-static void i3_line(const char *mode, char *out, size_t len)
-{
-    keyid key;
-    unsigned mods;
-    if (!model_activation(mode, &key, &mods)) {
-        out[0] = 0;
-        return;
-    }
-    static const struct { unsigned bit; const char *name; } MODS[] = {
-        {MOD_SUPER, "$mod+"}, {MOD_CTRL, "Control+"}, {MOD_ALT, "Mod1+"}, {MOD_SHIFT, "Shift+"},
-    };
-    char chord[64] = "";
-    for (size_t i = 0; i < G_N_ELEMENTS(MODS); i++)
-        if (mods & MODS[i].bit) g_strlcat(chord, MODS[i].name, sizeof chord);
-    g_strlcat(chord, key_name(key), sizeof chord);
-    snprintf(out, len, "bindsym %s %s --mode %s", chord, model_exec_line(), mode);
 }
 
 static GtkWidget *recording_label_new(void)
@@ -254,12 +193,12 @@ static void shortcut_follow(gpointer data)
     if (warn && !gtk_widget_get_parent(s->warning)) adw_action_row_add_prefix(s->row, s->warning);
     if (!warn && gtk_widget_get_parent(s->warning)) adw_action_row_remove(s->row, s->warning);
 
-    char label[64], line[512];
+    char label[64];
     bool taken = chord_taken(s->mode, label, sizeof label);
     gtk_widget_set_visible(s->taken, taken);
     if (taken) {
         taken_callout_set(s, label);
-        i3_line(s->mode, line, sizeof line);
+        g_autofree char *line = model_i3_binding(s->mode);
         settings_copy_line_set(s->taken_line, line);
     }
 }
@@ -268,10 +207,9 @@ static void recorded(keyid key, unsigned mods, gpointer data)
 {
     shortcut_row *s = data;
     recording = NULL;
-    if (!shortcut_problem(s, key, mods, s->message, sizeof s->message)) {
-        s->message[0] = 0;
-        model_set_shortcut(s->variable, key, mods);
-    }
+    const char *problem = model_shortcut_problem(s->mode, key, mods);
+    snprintf(s->message, sizeof s->message, "%s", problem ? problem : "");
+    if (!problem) model_set_shortcut(s->variable, key, mods);
     model_changed();
 }
 
@@ -309,8 +247,7 @@ static GtkWidget *shortcut_row_new(const char *title, const char *variable, cons
 {
     shortcut_row *s = g_new0(shortcut_row, 1);
     bool mouse = !strcmp(mode, "normal");
-    *s = (shortcut_row){.variable = variable, .mode = mode, .other_mode = mouse ? "hint" : "normal",
-                        .mode_words = mouse ? "mouse mode" : "hint mode"};
+    *s = (shortcut_row){.variable = variable, .mode = mode, .mode_words = mouse ? "mouse mode" : "hint mode"};
     GtkWidget *row = adw_action_row_new();
     s->row = ADW_ACTION_ROW(row);
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);

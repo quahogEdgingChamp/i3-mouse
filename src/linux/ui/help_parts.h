@@ -51,13 +51,15 @@ GtkWidget *part_ref_row(GtkWidget *parent, const char *name, const char *markup,
 GtkWidget *part_group_label(GtkWidget *parent, const char *text);
 /* A numbered step whose text is live. */
 GtkWidget *part_step_live(GtkWidget *parent, int number, const char *title, GtkWidget *keys, part_text_fn text);
-/* Monospaced, selectable text for config lines and commands. */
+/* Monospaced, selectable text for config lines and commands. Lines never
+ * wrap, so a command never breaks in two: a long one scrolls sideways. */
 GtkWidget *part_code(GtkWidget *parent, const char *text);
-/* Wraps the lines of a block made by part_code instead of scrolling them. */
-void       part_code_wrap(GtkWidget *code);
 /* Changes the text of a block made by part_code. */
 void       part_code_set(GtkWidget *code, const char *text);
-/* A "Copy" button for the text of a part_code block; it says "Copied" for a moment. */
+/* A part_code block whose text is live. */
+GtkWidget *part_live_code(GtkWidget *parent, part_text_fn fn);
+/* A "Copy" button for the text of a part_code block, to go under it; it says
+ * "Copied" for a moment. */
 GtkWidget *part_copy_button(GtkWidget *code);
 /* A tray glyph in a small plate with its name and meaning. */
 GtkWidget *part_tray_row(GtkWidget *parent, draw_glyph_kind glyph, const char *name, const char *markup);

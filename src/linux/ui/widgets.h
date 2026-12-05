@@ -11,6 +11,12 @@
 #include "../draw.h"
 #include "model.h"
 
+/* How much larger than at 96 dpi GTK draws the text of `w`: Xft.dpi (GTK's
+ * gtk-xft-dpi) over 96, less what the scale factor already covers. On X11
+ * GTK keeps scale factor 1 at Xft.dpi 192 and draws text twice as large, so
+ * sizes chosen for 96 dpi text must grow with it. At least 1. */
+double widget_font_scale(GtkWidget *w);
+
 /* ---- keys ---- */
 
 /* One key as a small cap ("Super", "M", "Space"); prominent ones are teal. */
