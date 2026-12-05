@@ -108,7 +108,7 @@ make test       # engine and naming tests, with AddressSanitizer and UBSan
                 # (SANITIZE= without the sanitizer runtimes)
 make install    # into PREFIX (~/.local), with the desktop file, metadata and icons
 make uninstall  # also removes the login entry; the config stays
-make shots      # render every window into build/shots, and the README images
+make shots      # render every window in the sandbox into build/shots; README images to docs/images/linux
 make dist       # build/i3-mouse-VERSION.tar.gz
 make rpm        # a Fedora RPM from that tarball
 ```

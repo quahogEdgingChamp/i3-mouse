@@ -104,6 +104,10 @@ Open **i3-mouse** from your app launcher, or run `i3-mouse`. The welcome window
 checks your desktop: the session, whether the shortcut is free, the compositor and
 the tray. Press `Super+M`.
 
+<p align="center">
+  <img src="docs/images/linux/settings-general-dark.png" width="720" alt="The Settings window on Linux, built with GTK 4 and libadwaita">
+</p>
+
 - **The tray icon on i3:** i3bar only shows the old kind of tray icon. Run a bridge
   such as [snixembed](https://git.sr.ht/~steef/snixembed). KDE shows it as is;
   GNOME needs the AppIndicator extension.
