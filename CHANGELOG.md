@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.3.0] - 2026-12-04
+
+i3-mouse comes to Linux: the same app for i3 and any other X11 desktop, with a
+tray icon, Settings, Help and a welcome window. The macOS app is unchanged.
+
+### Added
+- **Linux (X11) app.** The engine, config and keys of the macOS app, on an X11
+  backend: modes, hints, grid, scrolling and the cheat sheet, drawn see-through
+  with a compositor and cut to shape without one; several monitors; HiDPI from
+  `Xft.dpi`.
+- **Tray icon** with the same states and menu as the macOS menu bar item, for
+  i3bar (through snixembed), KDE, GNOME (AppIndicator) and other trays.
+- **Settings, Help and Welcome windows** in GTK 4 and libadwaita, light and dark,
+  with the teal accent. Welcome checks the desktop: the X11 session, whether
+  another program (usually an i3 binding) already uses the shortcut, the
+  compositor and the tray.
+- **Commands to the running copy:** `i3-mouse --mode NAME`, `--show WHAT`,
+  `--pause`, `--resume`, `--quit`, so an i3 `bindsym` can start a mode.
+- **Screen lockers always get the keyboard:** modes end when logind locks or
+  suspends, when the X screen saver starts, when a locker's window appears, and
+  after five minutes without a key.
+- `i3-mouse --doctor` on Linux; `make install` into `~/.local`, `make rpm`,
+  `make dist`; `make UI=0` builds it without windows.
+
+### Fixed
+- The core did not compile on Linux (glibc hides `strtok_r` and `M_SQRT1_2` under
+  `-std=c11`).
+- A `set $var` value too long to keep is now a config error instead of being cut
+  short without a word.
+
 ## [0.2.1] - 2026-12-03
 
 Fixes from a full review of 0.2.0, and from testing every control of the
