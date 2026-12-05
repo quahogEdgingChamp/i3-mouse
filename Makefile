@@ -3,11 +3,13 @@
 #   make test       engine tests (AddressSanitizer + UBSan)
 #   make UI=0       Linux: without GTK, no tray icon or windows
 #   make install    Linux: into PREFIX (~/.local), with the desktop file and icons
-#   make rpm        Linux: build/i3-mouse-VERSION-1.fcNN.x86_64.rpm (and make dist, a tarball)
+#   make dist       build/i3-mouse-VERSION.tar.gz, the source of HEAD
+#   make rpm        Linux: build/i3-mouse-VERSION-1.fcNN.x86_64.rpm (and make dist)
 #   make app        macOS: build/i3-mouse.app, signed
 #   make install    macOS: copy the app to /Applications and open it
 #   make dmg        macOS: build/i3-mouse-VERSION.dmg
-#   make release    macOS: the DMG as a release on the git remote (Forgejo/Gitea)
+#   make release    macOS: the DMG, the tarball and any build/i3-mouse-VERSION-*.rpm as a
+#                   release on the git remote (Forgejo/Gitea), copied to its GitHub mirror
 #   make shots      render every window; copy the README images into docs/images (Linux: docs/images/linux)
 
 CC      ?= cc
@@ -62,6 +64,11 @@ test: $(TESTS)
 
 clean:
 	rm -rf build
+
+# ---- the source of HEAD as a tarball, for a release (and make rpm)
+dist: | build
+	git archive --format=tar.gz --prefix=i3-mouse-$(VERSION)/ -o build/i3-mouse-$(VERSION).tar.gz HEAD
+	@echo "build/i3-mouse-$(VERSION).tar.gz"
 
 ifeq ($(UNAME),Darwin)
 # ---------------------------------------------------------------- macOS
@@ -144,8 +151,8 @@ dmg: app
 	codesign $(SIGNFLAGS) --identifier local.i3mouse.dmg build/i3-mouse-$(VERSION).dmg
 	@echo "build/i3-mouse-$(VERSION).dmg"
 
-release: dmg
-	scripts/release.sh
+release: dmg dist
+	scripts/release.sh $(wildcard build/i3-mouse-$(VERSION)-*.rpm)
 
 shots: build/i3-mouse build/AppIcon.icns
 	./build/i3-mouse --render-ui build/shots
@@ -275,16 +282,13 @@ shots: build/i3-mouse
 	   build/shots/help-light.png build/shots/welcome-light.png build/shots/cheatsheet-normal-dark.png \
 	   docs/images/linux/
 
-# ---- release files: a source tarball and a Fedora RPM
-dist: | build
-	git archive --format=tar.gz --prefix=i3-mouse-$(VERSION)/ -o build/i3-mouse-$(VERSION).tar.gz HEAD
-	@echo "build/i3-mouse-$(VERSION).tar.gz"
-
+# ---- a Fedora RPM, built from make dist's tarball
 rpm: dist
 	rm -rf build/rpm
 	mkdir -p build/rpm/SOURCES build/rpm/SPECS
 	cp build/i3-mouse-$(VERSION).tar.gz build/rpm/SOURCES/
-	sed 's/@VERSION@/$(VERSION)/g' packaging/linux/i3-mouse.spec.in > build/rpm/SPECS/i3-mouse.spec
+	sed -e 's/@VERSION@/$(VERSION)/g' -e "s/@DATE@/$$(LC_ALL=C date '+%a %b %d %Y')/" \
+	    packaging/linux/i3-mouse.spec.in > build/rpm/SPECS/i3-mouse.spec
 	rpmbuild -bb --define "_topdir $(CURDIR)/build/rpm" build/rpm/SPECS/i3-mouse.spec
 	cp build/rpm/RPMS/*/i3-mouse-$(VERSION)-*.rpm build/
 	@ls build/i3-mouse-$(VERSION)-*.rpm

@@ -143,17 +143,28 @@ removes it all, however it ends. Take screenshots inside with
 ## Releasing
 
 1. Bump `I3M_VERSION` in `src/version.h` and add a section to `CHANGELOG.md`.
-2. `make release` builds the DMG, tags `vVERSION`, and uploads the DMG as a
-   release on the `origin` remote (Forgejo or Gitea API), with the changelog
-   section as notes. Credentials come from git's credential helper.
-3. On Linux, `make dist` and `make rpm` build the source tarball and the Fedora
-   package for the same version; `scripts/release.sh` uploads only the DMG, so
-   attach those to the release by hand.
+2. Commit and push. On Linux, from that commit, `make rpm` builds the Fedora
+   package (its `%check` runs the tests and validates the desktop and metainfo
+   files). Copy `build/i3-mouse-VERSION-1.fcNN.x86_64.rpm` into `build/` on the
+   Mac. A clean build in a container needs no packages on the host; run it in a
+   fresh clone, since `make rpm` packages the commit, not the working tree:
+
+   ```sh
+   podman run --rm -v "$PWD:/src:Z" -w /src registry.fedoraproject.org/fedora:NN sh -c \
+       'dnf -y install git make rpm-build $(sed -n "s/^BuildRequires: *//p" packaging/linux/i3-mouse.spec.in) && make rpm'
+   ```
+
+3. On the Mac, `make release` builds the DMG and `make dist`'s source tarball,
+   tags `vVERSION`, and uploads both, plus any `build/i3-mouse-VERSION-*.rpm`,
+   as a release on the `origin` remote (Forgejo or Gitea API). The notes are
+   the changelog section and how to install. Credentials come from git's
+   credential helper. Run it again to replace the files or add the RPM later.
 4. The public GitHub repository is a push mirror of the Forgejo one: every push
    to Forgejo goes on to GitHub, commits and tags alike, so push only to
-   Forgejo. A mirror doesn't carry releases; once the tag has arrived, copy the
-   release with `gh release create vVERSION FILES --repo OWNER/i3-mouse
-   --verify-tag --title "i3-mouse VERSION" --notes-file NOTES`.
+   Forgejo. A mirror doesn't carry releases, so `make release` waits for the tag
+   to reach GitHub and makes the same release there with `gh`, which must be
+   logged in to the GitHub account. It finds the mirror through the Forgejo API,
+   or from `I3M_GITHUB=OWNER/REPO`.
 
 ## Robustness notes
 
