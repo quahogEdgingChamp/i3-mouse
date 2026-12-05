@@ -8,7 +8,7 @@
 #   make install    macOS: copy the app to /Applications and open it
 #   make dmg        macOS: build/i3-mouse-VERSION.dmg
 #   make release    macOS: the DMG as a release on the git remote (Forgejo/Gitea)
-#   make shots      macOS: render every window into docs/images
+#   make shots      render every window; copy the README images into docs/images (Linux: docs/images/linux)
 
 CC      ?= cc
 CFLAGS  ?= -O2 -g
@@ -264,6 +264,16 @@ ifeq ($(DESTDIR),)
 	-gtk-update-icon-cache -qtf "$(DATADIR)/icons/hicolor" 2>/dev/null
 	-update-desktop-database -q "$(DATADIR)/applications" 2>/dev/null
 endif
+
+# ---- every window as PNG, light and dark, rendered in a private X server
+# (scripts/x11-sandbox.sh), and the README's pictures copied from them
+shots: build/i3-mouse
+	rm -rf build/shots
+	scripts/x11-sandbox.sh -d :89 -- ./build/i3-mouse --render-ui build/shots
+	mkdir -p docs/images/linux
+	cp build/shots/settings-general-dark.png build/shots/settings-appearance-light.png \
+	   build/shots/help-light.png build/shots/welcome-light.png build/shots/cheatsheet-normal-dark.png \
+	   docs/images/linux/
 
 # ---- release files: a source tarball and a Fedora RPM
 dist: | build
