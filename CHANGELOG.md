@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0] - 2026-12-04
+## [0.3.0] - 2026-12-05
 
 i3-mouse comes to Linux: the same app for i3 and any other X11 desktop, with a
 tray icon, Settings, Help and a welcome window. The macOS app is unchanged.
@@ -23,6 +23,8 @@ tray icon, Settings, Help and a welcome window. The macOS app is unchanged.
   after five minutes without a key.
 - `i3-mouse --doctor` on Linux; `make install` into `~/.local`, `make rpm`,
   `make dist`; `make UI=0` builds it without windows.
+- **Downloads for Linux:** a Fedora 44 package (x86_64) and the source tarball
+  come with the release, here and on GitHub.
 
 ### Fixed
 - The core did not compile on Linux (glibc hides `strtok_r` and `M_SQRT1_2` under

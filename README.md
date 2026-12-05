@@ -80,7 +80,10 @@ the Accessibility permission. See [docs/development.md](docs/development.md).
 **An X11 session: i3, or any other X11 desktop.** Wayland is not supported: an X11
 program can't read the keyboard or move the pointer there.
 
-Build it from source. The development files it needs:
+On **Fedora**, download `i3-mouse-<version>-1.fc<NN>.x86_64.rpm` from the
+**Releases** page and install it with `sudo dnf install ./i3-mouse-*.rpm`; it is
+built on the Fedora version in its name. Elsewhere, build it from source. The
+development files it needs:
 
 ```sh
 # Fedora
