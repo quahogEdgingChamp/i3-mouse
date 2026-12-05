@@ -19,18 +19,31 @@ static char *id_without_suffix(GAppInfo *app)
     return g_str_has_suffix(id, ".desktop") ? g_strndup(id, strlen(id) - strlen(".desktop")) : g_strdup(id);
 }
 
-/* The installed desktop app whose windows have this class: by its
- * StartupWMClass first, then by its desktop file id, which GTK and Qt apps
- * use as their class ("org.gnome.Nautilus", "firefox"). NULL when none. */
+/* What an app's windows may be called, from the surest guess to the
+ * loosest: its StartupWMClass, its desktop file id (GTK and Qt apps use it:
+ * "org.gnome.Nautilus"), the last part of a reverse-DNS id
+ * ("org.mozilla.firefox" has windows of class "firefox"), its program name. */
+static char *class_guess(GAppInfo *app, int pass)
+{
+    g_autofree char *id = id_without_suffix(app);
+    const char *exe = g_app_info_get_executable(app);
+    switch (pass) {
+    case 0: return g_strdup(g_desktop_app_info_get_startup_wm_class(G_DESKTOP_APP_INFO(app)));
+    case 1: return g_steal_pointer(&id);
+    case 2: return id && strrchr(id, '.') ? g_strdup(strrchr(id, '.') + 1) : NULL;
+    default: return exe ? g_path_get_basename(exe) : NULL;
+    }
+}
+
+/* The installed desktop app whose windows have this class, or NULL. */
 static GAppInfo *app_for_class(const char *cls)
 {
     GList *all = g_app_info_get_all();
     GAppInfo *found = NULL;
-    for (int pass = 0; pass < 2 && !found; pass++) {
+    for (int pass = 0; pass < 4 && !found; pass++) {
         for (GList *l = all; l && !found; l = l->next) {
             if (!G_IS_DESKTOP_APP_INFO(l->data)) continue;
-            g_autofree char *id = pass ? id_without_suffix(l->data) : NULL;
-            const char *name = pass ? id : g_desktop_app_info_get_startup_wm_class(l->data);
+            g_autofree char *name = class_guess(l->data, pass);
             if (name && !g_ascii_strcasecmp(name, cls)) found = g_object_ref(l->data);
         }
     }
@@ -218,9 +231,8 @@ static GtkWidget *typed_group_new(void)
     GtkWidget *entry = adw_entry_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(entry), "Window class");
     adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(entry), TRUE);
-    gtk_entry_set_input_hints(GTK_ENTRY(gtk_editable_get_delegate(GTK_EDITABLE(entry))), GTK_INPUT_HINT_NO_SPELLCHECK);
+    adw_entry_row_set_input_hints(ADW_ENTRY_ROW(entry), GTK_INPUT_HINT_NO_SPELLCHECK);
     g_signal_connect(entry, "apply", G_CALLBACK(typed_class), NULL);
-    g_signal_connect(entry, "entry-activated", G_CALLBACK(typed_class), NULL);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), entry);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group),
                               settings_caption_new("For an app that is not open: run <tt>xprop WM_CLASS</tt> in a "
@@ -234,7 +246,7 @@ static void add_clicked(GtkButton *b, gpointer data)
     AdwDialog *d = adw_dialog_new();
     adw_dialog_set_title(d, "Add an app");
     adw_dialog_set_content_width(d, 440);
-    adw_dialog_set_content_height(d, 520);
+    adw_dialog_set_content_height(d, 440);
     GtkWidget *page = adw_preferences_page_new();
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(open_apps_group_new()));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(typed_group_new()));
