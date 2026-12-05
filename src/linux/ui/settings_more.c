@@ -205,6 +205,12 @@ static void keys_follow(gpointer data)
     keys_rows_follow(k);
 }
 
+static void open_customizing(GtkButton *b, gpointer data)
+{
+    (void)b; (void)data;
+    ui_show_help("customizing");
+}
+
 static GtkWidget *keys_bottom_new(void)
 {
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -222,7 +228,7 @@ static GtkWidget *keys_bottom_new(void)
     gtk_widget_add_css_class(help, "link");
     gtk_widget_add_css_class(help, "caption");
     gtk_widget_set_valign(help, GTK_ALIGN_BASELINE_CENTER);
-    g_signal_connect(help, "clicked", G_CALLBACK(settings_open_help), NULL);
+    g_signal_connect(help, "clicked", G_CALLBACK(open_customizing), NULL);
     gtk_box_append(GTK_BOX(line), help);
     gtk_box_append(GTK_BOX(bar), line);
 

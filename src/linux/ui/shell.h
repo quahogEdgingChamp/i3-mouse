@@ -13,7 +13,8 @@ bool ui_gtk_init(void);
 /* The application for --render-ui: registered, but without the single-copy
  * guard, so it runs next to a copy of i3-mouse. False without a display. */
 bool ui_app_for_render(void);
-/* Not resizable, and floating in i3 at its own size. Before presenting it. */
+/* Not resizable, and floating in i3 at its own size, which grows with the
+ * text when Xft.dpi is above 96. Before presenting it. */
 void ui_set_fixed_size(GtkWindow *w);
 /* What opening the app shows: Settings, or Welcome when setup is needed. */
 void ui_activate(void);

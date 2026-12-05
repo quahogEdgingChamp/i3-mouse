@@ -94,11 +94,13 @@ static char *i3_bind_text(void)
                            "let i3 tell i3-mouse. In <tt>~/.config/i3/config</tt>:", escaped);
 }
 
+static char *i3_binding(void) { return model_i3_binding("normal"); }
+
 static void i3_section(GtkWidget *page)
 {
     GtkWidget *s = part_section(page, "Working with i3");
     part_add(s, part_live_text(i3_bind_text, false));
-    part_code(s, "bindsym $mod+m exec --no-startup-id i3-mouse --mode normal");
+    part_live_code(s, i3_binding);
     part_add(s, part_text("To start i3-mouse with i3, add this line instead of using Open at login:"));
     part_code(s, model_exec_line());
     part_add(s, part_text("These commands talk to the copy that runs. They also work from a terminal or a script."));
@@ -252,7 +254,7 @@ static void shortcut_section(GtkWidget *page)
 {
     GtkWidget *s = part_section(page, "The shortcut does nothing");
     part_add(s, part_live_text(shortcut_text, false));
-    part_code(s, "bindsym $mod+m exec --no-startup-id i3-mouse --mode normal");
+    part_live_code(s, i3_binding);
     part_add(s, part_text("Also check that i3-mouse is not paused (a dashed ring in the tray) and that the app in front "
                           "is not listed in Settings › Apps."));
     part_settings_button(part_buttons(s), "Open General Settings", PANE_GENERAL);
