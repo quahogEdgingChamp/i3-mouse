@@ -22,41 +22,21 @@ bool welcome_checks_blocking(void) { return model()->problem[0] || model_activat
 
 /* ---------------------------------------------------------------- the shortcut to record */
 
-static const keyid RESERVED_WITH_CTRL[] = {KEY_Q, KEY_W, KEY_TAB, KEY_SPACE, KEY_C, KEY_V, KEY_X, KEY_Z, KEY_A};
-
-/* The mode shortcut works everywhere, so it must not type text, take a
- * shortcut every app uses or clash with the other mode shortcut; and it must
- * be one nobody else has grabbed. The rules of the Settings window. */
-static const char *shortcut_problem(keyid key, unsigned mods, char *buffer, size_t len)
+/* The capture is Welcome's, not that of a shortcut row in Settings. */
+static bool recording(const checks *c)
 {
-    char chord[64];
-    describe_chord(key, mods, chord, sizeof chord);
-    bool function_key = key >= KEY_F1 && key <= KEY_F12;
-    if (!(mods & (MOD_SUPER | MOD_CTRL)) && !function_key)
-        return "Use Super or Ctrl in it (Alt and Shift alone type characters), or an F key.";
-    for (size_t i = 0; i < G_N_ELEMENTS(RESERVED_WITH_CTRL); i++) {
-        if (mods != MOD_CTRL || key != RESERVED_WITH_CTRL[i]) continue;
-        snprintf(buffer, len, "%s belongs to every app. Pick another.", chord);
-        return buffer;
-    }
-    keyid hint_key;
-    unsigned hint_mods;
-    if (model_activation("hint", &hint_key, &hint_mods) && hint_key == key && hint_mods == mods) {
-        snprintf(buffer, len, "%s already starts hint mode.", chord);
-        return buffer;
-    }
-    if (!app_chord_free(key, mods)) {
-        snprintf(buffer, len, "%s is used by another program too.", chord);
-        return buffer;
-    }
-    return NULL;
+    return model_capture_purpose() == CAPTURE_RECORDING && model_capture_owner() == GTK_WIDGET(c->window);
 }
 
 static void recorded(keyid key, unsigned mods, gpointer data)
 {
     checks *c = data;
-    char buffer[sizeof c->problem];
-    const char *problem = shortcut_problem(key, mods, buffer, sizeof buffer);
+    /* the file may have changed while the keys were awaited */
+    if (!model_can_edit_shortcut("$toggle")) {
+        model_changed();
+        return;
+    }
+    const char *problem = model_shortcut_problem("normal", key, mods);
     snprintf(c->problem, sizeof c->problem, "%s", problem ? problem : "");
     if (problem) model_changed();
     else model_set_shortcut("$toggle", key, mods);
@@ -66,29 +46,12 @@ static void record_clicked(GtkButton *button, gpointer data)
 {
     (void)button;
     checks *c = data;
-    if (model_capture_purpose() == CAPTURE_RECORDING) {
+    if (recording(c)) {
         model_capture_stop();
         return;
     }
     c->problem[0] = 0;
     model_capture_record(GTK_WIDGET(c->window), recorded, c);
-}
-
-/* What to put in the i3 config so that i3 starts mouse mode with the same keys. */
-static char *i3_binding(void)
-{
-    keyid key;
-    unsigned mods;
-    if (!model_activation("normal", &key, &mods)) return g_strdup("bindsym $mod+m exec --no-startup-id i3-mouse --mode normal");
-    GString *chord = g_string_new(NULL);
-    if (mods & MOD_SUPER) g_string_append(chord, "$mod+");
-    if (mods & MOD_CTRL) g_string_append(chord, "Ctrl+");
-    if (mods & MOD_ALT) g_string_append(chord, "Mod1+");
-    if (mods & MOD_SHIFT) g_string_append(chord, "Shift+");
-    g_string_append(chord, key_name(key));
-    char *line = g_strdup_printf("bindsym %s exec --no-startup-id i3-mouse --mode normal", chord->str);
-    g_string_free(chord, TRUE);
-    return line;
 }
 
 /* ---------------------------------------------------------------- rows */
@@ -137,11 +100,21 @@ static void follow_session(checks *c)
 
 static void follow_shortcut(checks *c)
 {
-    g_autofree char *chord = part_activation_chord("normal");
-    bool blocked = model()->problem[0], taken = !blocked && model_activation_taken();
+    keyid key;
+    unsigned mods;
+    char chord[64] = "";
+    bool have = model_activation("normal", &key, &mods);
+    if (have) describe_chord(key, mods, chord, sizeof chord);
+    bool blocked = model()->problem[0], missing = !blocked && !have, taken = !blocked && model_activation_taken();
     g_autofree char *title = NULL;
     if (blocked) {
         show_row(&c->shortcut, MODEL_PAUSED, "Mouse mode shortcut", "It is checked as soon as i3-mouse can run.");
+    } else if (missing) {
+        /* recording would set $toggle, which then starts nothing */
+        show_row(&c->shortcut, MODEL_ATTENTION, "No shortcut starts mouse mode",
+                 "Your config has no key for it. Add one there, such as <tt>bindsym Super+m mode normal</tt>, or "
+                 "let i3 start mouse mode:");
+        gtk_widget_set_visible(c->record, FALSE);
     } else if (!taken) {
         title = g_strdup_printf("%s is free", chord);
         show_row(&c->shortcut, MODEL_READY, title, "Press it to start mouse mode.");
@@ -155,12 +128,13 @@ static void follow_shortcut(checks *c)
                             "let it start mouse mode:");
         gtk_widget_set_visible(c->record, editable);
     }
-    gtk_widget_set_visible(c->taken, taken);
-    gtk_button_set_label(GTK_BUTTON(c->record), model_capture_purpose() == CAPTURE_RECORDING
+    gtk_widget_set_visible(c->taken, taken || missing);
+    gtk_button_set_label(GTK_BUTTON(c->record), recording(c)
                                                     ? "Press the new shortcut… (Esc cancels)" : "Record another shortcut");
-    gtk_label_set_text(GTK_LABEL(c->message), c->problem);
+    g_autofree char *refusal = g_markup_escape_text(c->problem, -1);
+    widget_callout_set_markup(c->message, refusal);
     gtk_widget_set_visible(c->message, c->problem[0] != 0);
-    g_autofree char *line = i3_binding();
+    g_autofree char *line = model_i3_binding("normal");
     part_code_set(c->i3_line, line);
 }
 
@@ -205,16 +179,12 @@ static GtkWidget *taken_new(checks *c)
     c->record = gtk_button_new_with_label("Record another shortcut");
     gtk_widget_set_halign(c->record, GTK_ALIGN_START);
     g_signal_connect(c->record, "clicked", G_CALLBACK(record_clicked), c);
-    c->message = part_note(NULL);
-    gtk_widget_add_css_class(c->message, "warning");
-    GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    c->i3_line = part_code(line, "");
-    part_code_wrap(c->i3_line);
-    gtk_box_append(GTK_BOX(line), part_copy_button(c->i3_line));
+    c->message = widget_warning_new(NULL, "");
     gtk_box_append(GTK_BOX(box), c->record);
     gtk_box_append(GTK_BOX(box), c->message);
     gtk_box_append(GTK_BOX(box), part_note("Add the line to your i3 config instead:"));
-    gtk_box_append(GTK_BOX(box), line);
+    c->i3_line = part_code(box, "");
+    part_add(box, part_copy_button(c->i3_line));
     return box;
 }
 

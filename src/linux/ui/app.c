@@ -17,6 +17,7 @@
 #include "model.h"
 #include "shell.h"
 #include "store.h"
+#include "widgets.h"
 
 static AdwApplication *app;
 static GtkWindow *windows[UI_WINDOW_COUNT];
@@ -63,12 +64,21 @@ static void forget(GtkWidget *w, gpointer data)
 void ui_set_fixed_size(GtkWindow *w)
 {
     gtk_window_set_resizable(w, FALSE);
+    /* the sizes in the code are for 96 dpi text; once per window */
+    int dw, dh;
+    gtk_window_get_default_size(w, &dw, &dh);
+    if (!g_object_get_data(G_OBJECT(w), "i3m-font-scaled")) {
+        double scale = widget_font_scale(GTK_WIDGET(w));
+        if (dw > 0) dw = (int)(dw * scale);
+        if (dh > 0) dh = (int)(dh * scale);
+        gtk_window_set_default_size(w, dw, dh);
+        g_object_set_data(G_OBJECT(w), "i3m-font-scaled", GINT_TO_POINTER(1));
+    }
 #ifdef GDK_WINDOWING_X11
     gtk_widget_realize(GTK_WIDGET(w));
     GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(w));
     if (!GDK_IS_X11_SURFACE(surface)) return;
-    int dw, dh, min, nat;
-    gtk_window_get_default_size(w, &dw, &dh);
+    int min, nat;
     gtk_widget_measure(GTK_WIDGET(w), GTK_ORIENTATION_HORIZONTAL, -1, &min, &nat, NULL, NULL);
     int width = dw > 0 ? MAX(dw, min) : nat;
     gtk_widget_measure(GTK_WIDGET(w), GTK_ORIENTATION_VERTICAL, width, &min, &nat, NULL, NULL);
@@ -113,6 +123,12 @@ void ui_show_settings(settings_pane pane)
     model_set_settings_pane(pane);
     ui_show(UI_WINDOW_SETTINGS);
     if (windows[UI_WINDOW_SETTINGS]) settings_window_select(windows[UI_WINDOW_SETTINGS], pane);
+}
+
+void ui_show_help(const char *topic)
+{
+    ui_show(UI_WINDOW_HELP);
+    if (windows[UI_WINDOW_HELP]) help_window_select(windows[UI_WINDOW_HELP], topic);
 }
 
 void ui_close(ui_window_kind kind)

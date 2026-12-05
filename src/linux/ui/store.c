@@ -267,7 +267,7 @@ void store_ensure_file(void)
     if (write_or_report(config_default_text())) engine_reload();
 }
 
-void store_reset_to_defaults(void)
+bool store_reset_to_defaults(void)
 {
     drop_pending();
     if (store_file_exists()) {
@@ -283,10 +283,12 @@ void store_reset_to_defaults(void)
                                                    err ? err->message : g_strerror(errno));
             g_clear_error(&err);
             refused(msg);
-            return;
+            return false;
         }
     }
-    if (write_or_report(config_default_text())) engine_reload();
+    if (!write_or_report(config_default_text())) return false;
+    engine_reload();
+    return true;
 }
 
 /* ---------------------------------------------------------------- watching */

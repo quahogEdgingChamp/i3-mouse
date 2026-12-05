@@ -256,12 +256,16 @@ GtkWidget *settings_copy_line_new(const char *text)
     gtk_widget_add_css_class(box, "i3m-copy-line");
     GtkWidget *label = gtk_label_new(text);
     gtk_label_set_selectable(GTK_LABEL(label), TRUE);
-    gtk_label_set_wrap(GTK_LABEL(label), TRUE);
-    gtk_label_set_wrap_mode(GTK_LABEL(label), PANGO_WRAP_WORD_CHAR);
     gtk_label_set_xalign(GTK_LABEL(label), 0);
-    gtk_widget_set_hexpand(label, TRUE);
     gtk_widget_add_css_class(label, "monospace");
-    gtk_box_append(GTK_BOX(box), label);
+    /* a command broken over two lines reads as two: a long one scrolls instead */
+    GtkWidget *scroller = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroller), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), label);
+    gtk_widget_set_hexpand(scroller, TRUE);
+    gtk_widget_set_valign(scroller, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), scroller);
 
     GtkWidget *button = gtk_button_new_with_label("Copy");
     gtk_widget_set_valign(button, GTK_ALIGN_CENTER);

@@ -35,8 +35,9 @@ bool  store_flush(void);
 /* Makes sure a config file exists to edit by hand: a copy of the built-in one. */
 void  store_ensure_file(void);
 
-/* Back to the built-in settings; the old file is kept next to it as config.bak. */
-void  store_reset_to_defaults(void);
+/* Back to the built-in settings; the old file is kept next to it as config.bak.
+ * False when it was refused (the model's write_error says why). */
+bool  store_reset_to_defaults(void);
 
 /* Reloads the engine when the file changes behind our back: watches the folder
  * (editors that save by replacing the file) and the file (those that write in

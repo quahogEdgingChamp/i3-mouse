@@ -92,15 +92,26 @@ static void values_from_config(const config *c, settings_values *v)
         snprintf(v->exclude_apps[i], sizeof v->exclude_apps[i], "%s", c->exclude_apps[i]);
 }
 
+/* The built-in config, parsed once; NULL if it does not parse. */
+static const config *default_config(void)
+{
+    static config c;   /* large: not on the stack */
+    static bool done, ok;
+    if (!done) {
+        char err[256];
+        ok = config_parse(config_default_text(), &c, err, sizeof err);
+        if (!ok) g_warning("i3-mouse: the built-in config does not parse: %s", err);
+        done = true;
+    }
+    return ok ? &c : NULL;
+}
+
 const settings_values *model_defaults(void)
 {
     static settings_values d;
     static bool done;
     if (!done) {
-        static config c;   /* large: not on the stack */
-        char err[256];
-        if (config_parse(config_default_text(), &c, err, sizeof err)) values_from_config(&c, &d);
-        else g_warning("i3-mouse: the built-in config does not parse: %s", err);
+        if (default_config()) values_from_config(default_config(), &d);
         done = true;
     }
     return &d;
@@ -417,6 +428,22 @@ void model_set_exclude_apps(const char *const *apps, int n)
     model_changed();
 }
 
+const char *model_modifier_name(unsigned bits)
+{
+    static const unsigned ORDER[] = {MOD_SUPER, MOD_CTRL, MOD_ALT, MOD_SHIFT};
+    static char names[G_N_ELEMENTS(ORDER)][32];
+    static int next;
+    /* a few calls may share one printf */
+    char *out = names[next++ % G_N_ELEMENTS(names)];
+    out[0] = 0;
+    for (size_t i = 0; i < G_N_ELEMENTS(ORDER); i++) {
+        if (!(bits & ORDER[i])) continue;
+        if (out[0]) g_strlcat(out, "+", sizeof names[0]);
+        g_strlcat(out, describe_modifier(ORDER[i]), sizeof names[0]);
+    }
+    return out[0] ? out : "None";
+}
+
 void model_restore(const model_setting *settings, int n)
 {
     settings_values d = *model_defaults();
@@ -472,6 +499,73 @@ bool model_activation_taken(void)
     for (int i = 0; i < M.nconflicts; i++)
         if (!g_ascii_strcasecmp(M.conflicts[i], chord)) return true;
     return false;
+}
+
+/* A chord every app (or the desktop) uses: copy, paste, undo, quit, close,
+ * preferences, switching the input method. The list of ShortcutRules in
+ * SettingsPanes.swift, with Ctrl where the Mac has Command. */
+static bool reserved_chord(keyid key, unsigned mods)
+{
+    static const keyid CTRL_KEYS[] = {KEY_Q, KEY_W, KEY_TAB, KEY_SPACE, KEY_C, KEY_V, KEY_X,
+                                      KEY_Z, KEY_A, KEY_S, KEY_H, KEY_GRAVE, KEY_COMMA};
+    if (mods == (MOD_CTRL | MOD_ALT) && key == KEY_SPACE) return true;
+    if (mods != MOD_CTRL) return false;
+    for (size_t i = 0; i < G_N_ELEMENTS(CTRL_KEYS); i++)
+        if (CTRL_KEYS[i] == key) return true;
+    return false;
+}
+
+const char *model_shortcut_problem(const char *mode, keyid key, unsigned mods)
+{
+    static char message[160];
+    char chord[64];
+    describe_chord(key, mods, chord, sizeof chord);
+    bool function_key = key >= KEY_F1 && key <= KEY_F12;
+    bool hint = !strcmp(mode, "hint");
+    keyid k;
+    unsigned m;
+    if (!(mods & (MOD_SUPER | MOD_CTRL)) && !function_key)
+        return "Use Super or Ctrl in it (Alt and Shift alone type characters), or an F key.";
+    if (reserved_chord(key, mods)) {
+        snprintf(message, sizeof message, "%s belongs to the desktop or every app. Pick another.", chord);
+        return message;
+    }
+    if (model_activation(hint ? "normal" : "hint", &k, &m) && k == key && m == mods) {
+        snprintf(message, sizeof message, "%s already starts %s.", chord, hint ? "mouse mode" : "hint mode");
+        return message;
+    }
+    /* i3-mouse grabs its own chord, so that one always looks taken */
+    bool current = model_activation(mode, &k, &m) && k == key && m == mods;
+    if (!current && !app_chord_free(key, mods)) {
+        snprintf(message, sizeof message, "%s is used by another program, probably an i3 binding.", chord);
+        return message;
+    }
+    return NULL;
+}
+
+/* The X keysym of a key, as i3 names it: the config's names are keysyms,
+ * except those of the modifier keys. */
+static const char *i3_keysym(keyid key)
+{
+    static const struct { keyid key; const char *name; } DIFFERENT[] = {
+        {KEY_LSHIFT, "Shift_L"}, {KEY_RSHIFT, "Shift_R"}, {KEY_LCTRL, "Control_L"}, {KEY_RCTRL, "Control_R"},
+        {KEY_LALT, "Alt_L"}, {KEY_RALT, "Alt_R"}, {KEY_LSUPER, "Super_L"}, {KEY_RSUPER, "Super_R"},
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(DIFFERENT); i++)
+        if (DIFFERENT[i].key == key) return DIFFERENT[i].name;
+    return key_name(key);
+}
+
+char *model_i3_binding(const char *mode)
+{
+    keyid key = KEY_M;
+    unsigned mods = MOD_SUPER;
+    const config *d = default_config();
+    if (!model_activation(mode, &key, &mods) && d) describe_activation(d, mode, &key, &mods);
+    /* Mod4, not $mod: i3's own config may set $mod to Alt */
+    return g_strdup_printf("bindsym %s%s%s%s%s %s --mode %s", mods & MOD_SUPER ? "Mod4+" : "",
+                           mods & MOD_CTRL ? "Control+" : "", mods & MOD_ALT ? "Mod1+" : "",
+                           mods & MOD_SHIFT ? "Shift+" : "", i3_keysym(key), model_exec_line(), mode);
 }
 
 /* ---------------------------------------------------------------- status */
@@ -627,6 +721,28 @@ static char *read_i3_config(void)
     return NULL;
 }
 
+/* An i3 config line that runs something at login which starts i3-mouse: an
+ * exec or exec_always of i3-mouse itself (not `i3-mouse --mode normal`, which
+ * a bindsym runs too), of dex, or of another runner of autostart entries. */
+static bool starts_i3_mouse(const char *line)
+{
+    g_auto(GStrv) words = g_strsplit_set(line, " \t", -1);
+    int i = 0;
+    while (words[i] && !words[i][0]) i++;
+    if (!words[i] || (strcmp(words[i], "exec") && strcmp(words[i], "exec_always"))) return false;
+    bool program = false;
+    for (i++; words[i]; i++) {
+        g_autofree char *word = g_strdup(words[i]);
+        g_strstrip(g_strdelimit(word, "'\"", ' '));
+        if (!word[0] || !strcmp(word, "--no-startup-id")) continue;
+        g_autofree char *name = g_path_get_basename(word);
+        if (!program && (!strcmp(name, "dex") || strstr(name, "autostart"))) return true;
+        if (!program && !strcmp(name, "i3-mouse")) program = true;
+        else if (program && g_str_has_prefix(word, "--")) return false;   /* --mode, --show, --quit */
+    }
+    return program;
+}
+
 bool model_autostart_needs_exec(void)
 {
     const char *desktop = getenv("XDG_CURRENT_DESKTOP");
@@ -635,11 +751,12 @@ bool model_autostart_needs_exec(void)
     bool i3 = false;
     for (int i = 0; names[i]; i++) i3 |= !g_ascii_strcasecmp(names[i], "i3");
     if (!i3) return false;
-    /* dex or another autostart runner started from the i3 config, or an exec
-     * line for i3-mouse already there */
     g_autofree char *conf = read_i3_config();
     if (!conf) return true;
-    return !strstr(conf, "dex") && !strstr(conf, "autostart") && !strstr(conf, "i3-mouse");
+    g_auto(GStrv) lines = g_strsplit(conf, "\n", -1);
+    for (int i = 0; lines[i]; i++)
+        if (starts_i3_mouse(lines[i])) return false;
+    return true;
 }
 
 const char *model_exec_line(void)
@@ -654,43 +771,61 @@ const char *model_exec_line(void)
 
 /* ---------------------------------------------------------------- files */
 
+/* What a launch reports back to: the widget that asked, as long as it lives. */
+typedef struct {
+    GWeakRef          from;
+    model_open_failed failed;
+    char             *what;      /* "the config file" */
+    bool              folder;
+} launch;
+
 static void launched(GObject *source, GAsyncResult *res, gpointer data)
 {
+    launch *l = data;
     GError *err = NULL;
-    bool folder = GPOINTER_TO_INT(data);
-    bool ok = folder ? gtk_file_launcher_open_containing_folder_finish(GTK_FILE_LAUNCHER(source), res, &err)
-                     : gtk_file_launcher_launch_finish(GTK_FILE_LAUNCHER(source), res, &err);
-    if (!ok) {
-        if (!g_error_matches(err, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED))
-            g_message("i3-mouse: can't open the file: %s", err->message);
-        g_error_free(err);
+    bool ok = l->folder ? gtk_file_launcher_open_containing_folder_finish(GTK_FILE_LAUNCHER(source), res, &err)
+                        : gtk_file_launcher_launch_finish(GTK_FILE_LAUNCHER(source), res, &err);
+    if (!ok && !g_error_matches(err, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED)) {
+        g_message("i3-mouse: can't open %s: %s", l->what, err->message);
+        g_autoptr(GtkWidget) from = g_weak_ref_get(&l->from);
+        g_autofree char *message = g_strdup_printf("Couldn't open %s", l->what);
+        if (from && l->failed) l->failed(from, message);
     }
+    g_clear_error(&err);
+    g_weak_ref_clear(&l->from);
+    g_free(l->what);
+    g_free(l);
 }
 
-static void open_path(GtkWindow *parent, const char *path, bool folder)
+static void open_path(GtkWidget *from, model_open_failed failed, const char *what, const char *path, bool folder)
 {
+    launch *l = g_new0(launch, 1);
+    *l = (launch){.failed = failed, .what = g_strdup(what), .folder = folder};
+    g_weak_ref_init(&l->from, from);
+    GtkRoot *root = from ? gtk_widget_get_root(from) : NULL;
+    GtkWindow *parent = GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : NULL;
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_autoptr(GtkFileLauncher) launcher = gtk_file_launcher_new(file);
-    if (folder) gtk_file_launcher_open_containing_folder(launcher, parent, NULL, launched, GINT_TO_POINTER(1));
-    else gtk_file_launcher_launch(launcher, parent, NULL, launched, GINT_TO_POINTER(0));
+    if (folder) gtk_file_launcher_open_containing_folder(launcher, parent, NULL, launched, l);
+    else gtk_file_launcher_launch(launcher, parent, NULL, launched, l);
 }
 
-void model_open_config(GtkWindow *parent)
+void model_open_config(GtkWidget *from, model_open_failed failed)
 {
     store_ensure_file();
-    open_path(parent, store_path(), false);
+    open_path(from, failed, "the config file", store_path(), false);
 }
 
-void model_reveal_config(GtkWindow *parent)
+void model_reveal_config(GtkWidget *from, model_open_failed failed)
 {
     store_ensure_file();
-    open_path(parent, store_path(), true);
+    open_path(from, failed, "the config folder", store_path(), true);
 }
 
-void model_open_log(GtkWindow *parent)
+void model_open_log(GtkWidget *from, model_open_failed failed)
 {
     const char *log = app_log_path();
-    if (log[0]) open_path(parent, log, false);
+    if (log[0]) open_path(from, failed, "the log", log, false);
 }
 
 /* ---------------------------------------------------------------- diagnostics */
@@ -856,6 +991,7 @@ void model_capture_stop(void)
 }
 
 capture_purpose model_capture_purpose(void) { return purpose; }
+GtkWidget *model_capture_owner(void) { return purpose == CAPTURE_NONE ? NULL : owner_widget; }
 
 int model_capture_events(const capture_event **out)
 {

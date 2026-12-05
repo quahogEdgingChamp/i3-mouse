@@ -69,6 +69,16 @@
   margin-top: 1px;
 }
 
+/* the amber of the attention dot, for what needs fixing */
+.callout.callout-warning {
+  background-color: alpha(#e3a84a, 0.12);
+  box-shadow: inset 0 0 0 1px alpha(#e3a84a, 0.45);
+}
+
+.callout.callout-warning > image {
+  color: var(--warning-color);
+}
+
 .step-number {
   min-width: 24px;
   min-height: 24px;

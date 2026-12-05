@@ -361,7 +361,7 @@ static void gallery(const char *scheme)
                                                  "Left, down, up, right, as in <b>vim</b>."));
     gtk_box_append(GTK_BOX(box), widget_callout_new("i3m-info-symbolic", NULL,
                                                     "Press <b>?</b> in any mode to see the keys of that mode."));
-    gtk_box_append(GTK_BOX(box), widget_callout_new("i3m-warning-symbolic", "Super+M is taken",
+    gtk_box_append(GTK_BOX(box), widget_warning_new("Super+M is taken",
                                                     "Another program grabs it. Pick another shortcut."));
     adw_preferences_group_add(parts, box);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), parts);
