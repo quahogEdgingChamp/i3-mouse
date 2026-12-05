@@ -21,9 +21,11 @@
 #include "describe.h"
 #include "x11.h"
 
-#define GRAB_RETRY_SECONDS 1.0    /* give up on XGrabKeyboard after this long */
-#define GRAB_RETRY_MS      50
-#define MAX_CONFLICTS      32
+#define GRAB_RETRY_SECONDS   1.0    /* give up on XGrabKeyboard after this long */
+#define GRAB_RETRY_MS        50
+#define IDLE_RELEASE_SECONDS 300.0  /* let go of an untouched keyboard grab after this long */
+#define IDLE_CHECK_SECONDS   10
+#define MAX_CONFLICTS        32
 
 /* ------------------------------------------------------------------ key codes */
 
@@ -151,6 +153,12 @@ void kb_resync(void)
 static bool paused, busy;
 static app_key_fn capture_fn;
 static bool capture_swallow;
+static bool capture_failed;     /* a swallowing capture could not grab: it waits, it never watches instead */
+/* Sleep, a lock or a locker: until the wake, a capture neither grabs nor
+ * watches, since raw events would carry what is typed into the lock screen. */
+static bool suspended;
+static double last_key_t;       /* the last key event, or when the keyboard was grabbed */
+static guint idle_id;
 static char front_class[128];
 static Window front_win;
 static bool front_excluded;
@@ -400,10 +408,27 @@ static void synth_release(int code)
     if (k != KEY_NONE && !capture_fn && !paused) input_key(k, held_mods(), false, false, code);
 }
 
+/* A locker started on idle by something that tells nobody (xautolock,
+ * xidlehook) cannot grab while we hold the keyboard, so a grab nobody types
+ * into is let go after a while. Independent of the config's idle_timeout,
+ * which may be 0 (never). */
+static gboolean idle_check(gpointer data)
+{
+    (void)data;
+    if (capture_fn || plat_now() - last_key_t < IDLE_RELEASE_SECONDS) return G_SOURCE_CONTINUE;
+    idle_id = 0;
+    plat_log("i3-mouse: no key for five minutes; leaving mode %s and letting go of the keyboard, "
+             "which a screen locker may want\n", engine_mode_name());
+    leave_modes();
+    return G_SOURCE_REMOVE;
+}
+
 static void release_keyboard(bool passing)
 {
     XUngrabKeyboard(xdpy, CurrentTime);
     kbd_grabbed = false;
+    if (idle_id) g_source_remove(idle_id);
+    idle_id = 0;
     /* the releases of keys still down go to other clients now: end what they were doing */
     for (int c = 8; c < 256; c++)
         if (keydown[c] && !(passing && passthrough_key(map_key(c)))) synth_release(c);
@@ -443,6 +468,8 @@ static void take_keyboard(void)
     int r = XGrabKeyboard(xdpy, xroot, False, GrabModeAsync, GrabModeAsync, CurrentTime);
     if (r == GrabSuccess) {
         kbd_grabbed = true;
+        last_key_t = plat_now();
+        if (!idle_id) idle_id = g_timeout_add_seconds(IDLE_CHECK_SECONDS, idle_check, NULL);
         cancel_retry();
         set_busy(false);
         kb_resync();
@@ -456,8 +483,9 @@ static void take_keyboard(void)
     }
     cancel_retry();
     if (capture_fn) {
-        plat_log("i3-mouse: can't grab the keyboard (%s); watching the keys without holding them\n", grab_error(r));
-        capture_swallow = false;
+        /* never watch instead: whoever holds the keyboard may be a password prompt */
+        plat_log("i3-mouse: can't grab the keyboard (%s); the key capture waits\n", grab_error(r));
+        capture_failed = true;
     } else {
         plat_log("i3-mouse: can't grab the keyboard (%s); leaving mode %s\n", grab_error(r), engine_mode_name());
         leave_modes();
@@ -491,13 +519,14 @@ static void sync_once(void)
         return;
     }
     bool mode_on = engine_mode() != MODE_DEFAULT && !paused && !capture_fn;
-    bool swallowing = capture_fn && capture_swallow;
+    bool capturing = capture_fn && !suspended;
+    bool swallowing = capturing && capture_swallow && !capture_failed;
     bool passing = mode_on && passthrough_held();
     bool want = swallowing || (mode_on && !passing);
     if (want && !kbd_grabbed) take_keyboard();
     else if (!want && kbd_grabbed) release_keyboard(passing);
     if (!want) cancel_retry();
-    select_raw(capture_fn && !capture_swallow);
+    select_raw(capturing && !capture_swallow);
     sync_passive();
 }
 
@@ -527,6 +556,8 @@ void kb_shutdown(void)
     capture_fn = NULL;
     if (kbd_grabbed) XUngrabKeyboard(xdpy, CurrentTime);
     kbd_grabbed = false;
+    if (idle_id) g_source_remove(idle_id);
+    idle_id = 0;
     if (!x_keys_only) XUngrabKey(xdpy, AnyKey, AnyModifier, xroot);
     nheld = 0;
     select_raw(false);
@@ -543,7 +574,7 @@ void kb_suspend(const char *why, bool quiet)
     if (!quiet || engine_mode() != MODE_DEFAULT || kbd_grabbed)
         plat_log("i3-mouse: %s; leaving modes and letting go of the keyboard\n", why);
     leave_modes();
-    capture_swallow = false;    /* a capture goes on watching, without holding the keyboard */
+    suspended = true;
     kb_sync();
 }
 
@@ -562,6 +593,8 @@ static gboolean wake_later(gpointer data)
 void kb_wake(void)
 {
     if (!xdpy || x_keys_only || stopped) return;
+    suspended = false;          /* a capture swallows (or watches) again */
+    capture_failed = false;
     kb_resync();
     kb_regrab();
     if (wake_id) g_source_remove(wake_id);
@@ -575,11 +608,14 @@ static void on_key(const XKeyEvent *e)
     int code = (int)e->keycode & 0xff;
     keyid k = map_key(code);
     bool down = e->type == KeyPress;
-    bool repeat = down && keydown[code];
+    /* X never repeats modifiers; a re-read may have marked one down before
+     * its press got here */
+    bool repeat = down && keydown[code] && !key_is_modifier(k);
     keydown[code] = down;
+    last_key_t = plat_now();
     unsigned mods = event_mods(e->state, k, down);
     if (capture_fn) {
-        if (!repeat) capture_fn(k, mods, down, code);
+        if (!repeat && !suspended) capture_fn(k, mods, down, code);
         return;
     }
     if (paused || (front_excluded && engine_mode() == MODE_DEFAULT)) return;
@@ -596,11 +632,11 @@ static void on_raw(XGenericEventCookie *ck)
         const XIRawEvent *re = ck->data;
         int code = re->detail & 0xff;
         bool down = ck->evtype == XI_RawKeyPress;
-        bool repeat = down && keydown[code];
-        keydown[code] = down;
         keyid k = map_key(code);
+        bool repeat = down && keydown[code] && !key_is_modifier(k);
+        keydown[code] = down;
         if (x_keys_only) input_key(k, held_mods(), down, repeat, code);
-        else if (capture_fn && !capture_swallow && !repeat) capture_fn(k, held_mods(), down, code);
+        else if (capture_fn && !capture_swallow && !suspended && !repeat) capture_fn(k, held_mods(), down, code);
     }
     XFreeEventData(xdpy, ck);
 }
@@ -741,18 +777,29 @@ void app_set_paused(bool p)
 void app_enter_mode(const char *name)
 {
     if (!xdpy || x_keys_only || stopped) return;
+    if (capture_fn) {               /* its keys would all go to the capture */
+        plat_log("i3-mouse: not entering mode %s while keys are being captured\n", name);
+        return;
+    }
     int m = config_mode_index(engine_config(), name);
     if (paused) app_set_paused(false);
     engine_enter_mode(m < 0 ? MODE_DEFAULT : m);
 }
 
+/* Starting a capture takes a click in i3-mouse's own window, which a locked
+ * screen does not allow, so it also ends a suspension whose wake never came
+ * (logind sends Lock, but Unlock only for loginctl unlock-session). */
 void app_capture_keys(app_key_fn fn, bool swallow)
 {
     if (!xdpy || x_keys_only || stopped) return;
-    if (fn) leave_modes();
+    if (fn) {
+        leave_modes();
+        suspended = false;
+    }
     bool stopping = capture_fn && !fn;
     capture_fn = fn;
     capture_swallow = swallow;
+    capture_failed = false;
     kb_sync();
     if (stopping) kb_resync();
 }
