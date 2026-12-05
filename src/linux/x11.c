@@ -633,16 +633,20 @@ const char *app_problem(void) { return problem; }
 const char *app_log_path(void) { return log_file; }
 const char *app_version(void) { return I3M_VERSION; }
 
+/* The UI goes first: it writes pending settings while the engine still runs,
+ * and retires the tray icon before leaving a mode changes its menu. A menu
+ * that changes just as its app leaves the bus crashes snixembed (inside
+ * libdbusmenu), which takes every tray icon of the session with it. */
 void app_quit(void)
 {
+    if (local_loop) g_main_loop_quit(local_loop);
+    else ui_quit();
     engine_shutdown();
     if (xdpy) {
         kb_shutdown();
         ov_hide_all();
         XSync(xdpy, False);     /* the button releases must reach the server */
     }
-    if (local_loop) g_main_loop_quit(local_loop);
-    else ui_quit();
 }
 
 void plat_quit(void) { app_quit(); }
