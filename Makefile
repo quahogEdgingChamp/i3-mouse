@@ -13,8 +13,10 @@
 #   make shots      render every window; copy the README images into docs/images (Linux: docs/images/linux)
 
 CC      ?= cc
+# CFLAGS may come from the command line (an RPM passes its own); override keeps
+# the flags this build can't do without
 CFLAGS  ?= -O2 -g
-CFLAGS  += -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Isrc -Ibuild
+override CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Isrc -Ibuild
 PREFIX  ?= $(HOME)/.local
 VERSION := $(shell sed -n 's/^\#define I3M_VERSION "\(.*\)"/\1/p' src/version.h)
 
@@ -24,7 +26,7 @@ UNAME   := $(shell uname -s)
 # glibc hides POSIX and XSI names (strtok_r, M_SQRT1_2) under strict -std=c11;
 # macOS shows them by default
 ifeq ($(UNAME),Linux)
-CFLAGS  += -D_DEFAULT_SOURCE
+override CFLAGS += -D_DEFAULT_SOURCE
 endif
 
 .PHONY: all test clean app install uninstall dmg release shots icons dist rpm
