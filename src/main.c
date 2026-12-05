@@ -121,8 +121,11 @@ int main(int argc, char **argv)
 #ifdef __linux__
     if (remote) {
         if (ui_remote(remote, remote_arg) == 0) return 0;
-        fprintf(stderr, "i3-mouse is not running\n");
-        return 1;
+        if (strcmp(remote, "show")) {
+            fprintf(stderr, "i3-mouse is not running\n");
+            return 1;
+        }
+        ui_show_on_start(remote_arg);   /* start it, then show that */
     }
 #endif
     if (keys_only) {
