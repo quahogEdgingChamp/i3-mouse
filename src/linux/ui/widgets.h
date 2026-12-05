@@ -11,6 +11,12 @@
 #include "../draw.h"
 #include "model.h"
 
+/* How much larger than at 96 dpi GTK draws the text of `w`: Xft.dpi (GTK's
+ * gtk-xft-dpi) over 96, less what the scale factor already covers. On X11
+ * GTK keeps scale factor 1 at Xft.dpi 192 and draws text twice as large, so
+ * sizes chosen for 96 dpi text must grow with it. At least 1. */
+double widget_font_scale(GtkWidget *w);
+
 /* ---- keys ---- */
 
 /* One key as a small cap ("Super", "M", "Space"); prominent ones are teal. */
@@ -69,6 +75,11 @@ void        widget_sidebar_set_row_visible(GtkWidget *sidebar, const char *id, b
 
 /* A teal-tinted box with an icon, an optional bold title and Pango markup text. */
 GtkWidget *widget_callout_new(const char *icon_name, const char *title, const char *markup);
+/* The same tinted amber with the warning icon: a taken shortcut, a config
+ * error, something that keeps i3-mouse from working. */
+GtkWidget *widget_warning_new(const char *title, const char *markup);
+/* Changes the text of a callout or a warning. */
+void       widget_callout_set_markup(GtkWidget *callout, const char *markup);
 /* A numbered step: a teal circle, the title, optional keys (any widget, e.g.
  * widget_chord_new) after it, and a dimmed markup line under it. */
 GtkWidget *widget_step_new(int number, const char *title, GtkWidget *keys, const char *markup);

@@ -24,6 +24,7 @@ typedef enum {
 GtkApplication *ui_app(void);
 void ui_show(ui_window_kind kind);              /* opens it, or brings it forward */
 void ui_show_settings(settings_pane pane);      /* opens Settings on that pane */
+void ui_show_help(const char *topic);           /* opens Help on that topic: "customizing", ... */
 void ui_close(ui_window_kind kind);
 bool ui_is_open(ui_window_kind kind);
 

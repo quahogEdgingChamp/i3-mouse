@@ -9,6 +9,14 @@
 
 #include "../describe.h"
 
+double widget_font_scale(GtkWidget *w)
+{
+    int dpi = 0;
+    g_object_get(gtk_widget_get_settings(w), "gtk-xft-dpi", &dpi, NULL);
+    double scale = dpi > 0 ? dpi / 1024.0 / 96.0 / gtk_widget_get_scale_factor(w) : 1;
+    return MAX(scale, 1.0);
+}
+
 /* ---------------------------------------------------------------- keys */
 
 GtkWidget *widget_keycap_new(const char *text, bool prominent)
@@ -134,6 +142,33 @@ static void slider_follow(gpointer data)
     slider_show(s, v);
 }
 
+/* Every slider is SLIDER_WIDTH long where the row has room. With large text
+ * (Xft.dpi 192) the title and the value take more of the row, so there it may
+ * shrink as far as the text grew. A size request can't say both, so a bin
+ * around the scale asks for SLIDER_WIDTH and settles for the scale's own
+ * request. */
+#define SLIDER_WIDTH 200
+
+static void slider_bin_measure(GtkWidget *bin, GtkOrientation o, int for_size, int *min, int *nat, int *min_base,
+                               int *nat_base)
+{
+    gtk_widget_measure(gtk_widget_get_first_child(bin), o, for_size, min, nat, min_base, nat_base);
+    if (o == GTK_ORIENTATION_HORIZONTAL) *nat = MAX(*nat, SLIDER_WIDTH);
+}
+
+static void slider_bin_allocate(GtkWidget *bin, int width, int height, int baseline)
+{
+    gtk_widget_allocate(gtk_widget_get_first_child(bin), width, height, baseline, NULL);
+}
+
+static GtkWidget *slider_bin_new(GtkWidget *scale)
+{
+    GtkWidget *bin = adw_bin_new();
+    gtk_widget_set_layout_manager(bin, gtk_custom_layout_new(NULL, slider_bin_measure, slider_bin_allocate));
+    adw_bin_set_child(ADW_BIN(bin), scale);
+    return bin;
+}
+
 GtkWidget *widget_slider_row_new(const char *title, const char *subtitle, model_setting setting, double min,
                                  double max, double step, const char *unit, slider_mapping mapping)
 {
@@ -154,7 +189,7 @@ GtkWidget *widget_slider_row_new(const char *title, const char *subtitle, model_
                                                      : gtk_adjustment_new(0, 0, LOG_STEPS, 10, 100, 0);
     GtkWidget *scale = gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, adj);
     gtk_scale_set_draw_value(GTK_SCALE(scale), FALSE);
-    gtk_widget_set_size_request(scale, 200, -1);
+    gtk_widget_set_size_request(scale, (int)(SLIDER_WIDTH / widget_font_scale(scale)), -1);
     gtk_widget_set_valign(scale, GTK_ALIGN_CENTER);
     labelled(scale, title);
     s->scale = GTK_RANGE(scale);
@@ -168,7 +203,7 @@ GtkWidget *widget_slider_row_new(const char *title, const char *subtitle, model_
     s->value = GTK_LABEL(value);
 
     GtkWidget *box = row_box(10, NULL);
-    gtk_box_append(GTK_BOX(box), scale);
+    gtk_box_append(GTK_BOX(box), slider_bin_new(scale));
     gtk_box_append(GTK_BOX(box), value);
     adw_action_row_add_suffix(ADW_ACTION_ROW(row), box);
 
@@ -264,8 +299,11 @@ static void switch_flipped(GObject *o, GParamSpec *p, gpointer data)
 {
     (void)o; (void)p;
     switch_row *s = data;
-    if (s->updating) return;
     bool on = adw_switch_row_get_active(s->row);
+    /* switch_follow putting back what a refusing setter kept (open at login
+     * without a writable folder) notifies late, after `updating`: setting it
+     * again would clear the error that says why */
+    if (s->updating || on == switch_get(s)) return;
     if (s->set) s->set(on);
     else model_set_flag(s->setting, on);
 }
@@ -331,7 +369,8 @@ static void combo_chosen(GObject *o, GParamSpec *p, gpointer data)
     (void)o; (void)p;
     combo_row *c = data;
     guint i = adw_combo_row_get_selected(c->row);
-    if (!c->updating && i < c->n) c->set((int)i, c->data);
+    /* the model's own value coming back is no choice of the user's */
+    if (!c->updating && i < c->n && (int)i != c->get(c->data)) c->set((int)i, c->data);
 }
 
 /* A value that is none of the choices (Ctrl+Shift written by hand) shows as
@@ -501,9 +540,24 @@ GtkWidget *widget_callout_new(const char *icon_name, const char *title, const ch
         gtk_widget_add_css_class(t, "heading");
         gtk_box_append(GTK_BOX(text), t);
     }
-    gtk_box_append(GTK_BOX(text), text_label(markup, NULL));
+    GtkWidget *body = text_label(markup, NULL);
+    gtk_box_append(GTK_BOX(text), body);
     gtk_box_append(GTK_BOX(box), text);
+    g_object_set_data(G_OBJECT(box), "i3m-text", body);
     return box;
+}
+
+GtkWidget *widget_warning_new(const char *title, const char *markup)
+{
+    GtkWidget *box = widget_callout_new("i3m-warning-symbolic", title, markup);
+    gtk_widget_add_css_class(box, "callout-warning");
+    return box;
+}
+
+void widget_callout_set_markup(GtkWidget *callout, const char *markup)
+{
+    GtkLabel *body = g_object_get_data(G_OBJECT(callout), "i3m-text");
+    if (body && strcmp(gtk_label_get_label(body), markup)) gtk_label_set_markup(body, markup);
 }
 
 GtkWidget *widget_step_new(int number, const char *title, GtkWidget *keys, const char *markup)

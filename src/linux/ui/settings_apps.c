@@ -79,6 +79,8 @@ static GtkWidget *app_row_new(const char *cls, GType type)
 
 typedef struct {
     GtkWidget *group;
+    GtkWidget *add;         /* "Add app…", off while the list is full */
+    GtkWidget *full;        /* the caption that says why */
     GPtrArray *rows;        /* the rows in the group now */
     char      *shown;       /* the classes they show, to rebuild only on change */
 } apps_pane;
@@ -159,6 +161,10 @@ static void apps_follow(gpointer data)
 {
     apps_pane *a = data;
     const settings_values *v = &model()->values;
+    bool full = v->nexclude_apps >= MAX_EXCLUDES;
+    gtk_widget_set_sensitive(a->add, !full);
+    gtk_widget_set_tooltip_text(a->add, full ? "The list is full" : NULL);
+    gtk_widget_set_visible(a->full, full);
     GString *now = g_string_new(NULL);
     for (int i = 0; i < v->nexclude_apps; i++) g_string_append_printf(now, "%s\n", v->exclude_apps[i]);
     if (a->shown && !strcmp(a->shown, now->str)) {
@@ -178,11 +184,14 @@ static void apps_follow(gpointer data)
 
 /* ---------------------------------------------------------------- adding */
 
+/* Adds the class and closes the dialog. The toast goes to the Settings
+ * window, through the "Add app…" button that opened the dialog: one shown in
+ * the dialog would close with it. */
 static void add_and_close(GtkWidget *from, const char *cls)
 {
     AdwDialog *d = ADW_DIALOG(gtk_widget_get_ancestor(from, ADW_TYPE_DIALOG));
-    GtkWidget *parent = d ? adw_dialog_get_child(d) : from;
-    if (!add_class(cls)) settings_toast(parent, "The list is full");
+    GtkWidget *add = d ? g_object_get_data(G_OBJECT(d), "i3m-add") : NULL;
+    if (!add_class(cls) && add) settings_toast(add, "The list is full");
     if (d) adw_dialog_close(d);
 }
 
@@ -192,11 +201,26 @@ static void open_app_chosen(AdwActionRow *row, gpointer data)
     add_and_close(GTK_WIDGET(row), g_object_get_data(G_OBJECT(row), "i3m-class"));
 }
 
+/* Why the config can't hold a typed class, or NULL: its lines keep 127
+ * bytes of it, and the parser takes quotes around a value away. */
+static const char *class_problem(const char *cls)
+{
+    if (strlen(cls) >= sizeof model()->values.exclude_apps[0]) return "That is too long for a window class.";
+    if (strchr(cls, '"')) return "A window class can't contain a double quote.";
+    return NULL;
+}
+
 static void typed_class(AdwEntryRow *row, gpointer data)
 {
-    (void)data;
+    GtkWidget *message = data;
     g_autofree char *cls = g_strstrip(g_strdup(gtk_editable_get_text(GTK_EDITABLE(row))));
-    if (cls[0]) add_and_close(GTK_WIDGET(row), cls);
+    const char *problem = class_problem(cls);
+    /* a refusal keeps the dialog open with what was typed, to fix it */
+    gtk_label_set_text(GTK_LABEL(message), problem ? problem : "");
+    gtk_widget_set_visible(message, problem != NULL);
+    if (problem) gtk_widget_add_css_class(GTK_WIDGET(row), "error");
+    else gtk_widget_remove_css_class(GTK_WIDGET(row), "error");
+    if (cls[0] && !problem) add_and_close(GTK_WIDGET(row), cls);
 }
 
 static GtkWidget *open_apps_group_new(void)
@@ -232,8 +256,13 @@ static GtkWidget *typed_group_new(void)
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(entry), "Window class");
     adw_entry_row_set_show_apply_button(ADW_ENTRY_ROW(entry), TRUE);
     adw_entry_row_set_input_hints(ADW_ENTRY_ROW(entry), GTK_INPUT_HINT_NO_SPELLCHECK);
-    g_signal_connect(entry, "apply", G_CALLBACK(typed_class), NULL);
+    GtkWidget *message = settings_caption_new("");
+    gtk_widget_remove_css_class(message, "dim-label");
+    gtk_widget_add_css_class(message, "error");
+    gtk_widget_set_visible(message, FALSE);
+    g_signal_connect(entry, "apply", G_CALLBACK(typed_class), message);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), entry);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), message);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group),
                               settings_caption_new("For an app that is not open: run <tt>xprop WM_CLASS</tt> in a "
                                                    "terminal and click one of its windows. Either name works."));
@@ -254,6 +283,7 @@ static void add_clicked(GtkButton *b, gpointer data)
     adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(view), adw_header_bar_new());
     adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(view), page);
     adw_dialog_set_child(d, view);
+    g_object_set_data(G_OBJECT(d), "i3m-add", b);   /* it outlives the dialog, which is modal over it */
     adw_dialog_present(d, GTK_WIDGET(b));
 }
 
@@ -278,12 +308,17 @@ void settings_apps_pane(settings_page *p)
                                   "While one of these apps is in front, every key goes to it, even the mouse mode "
                                   "shortcut. Useful for games and remote desktops.");
     g_object_set_data_full(G_OBJECT(a->group), "i3m-apps", a, apps_free);
-    adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(a->group), add_button_new());
+    a->add = add_button_new();
+    adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(a->group), a->add);
     /* not a row: it stays under the list as the rows come and go */
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(a->group),
                               settings_caption_new("Apps are known by their window class. To find an app's class, "
                                                    "run <tt>xprop WM_CLASS</tt> in a terminal and click one of its "
                                                    "windows; either of the two names works."));
+    g_autofree char *full = g_strdup_printf("The list is full: it holds %d apps. Remove one to add another.",
+                                            MAX_EXCLUDES);
+    a->full = settings_caption_new(full);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(a->group), a->full);
     apps_follow(a);
     model_listen_widget(a->group, apps_follow, a);
     GtkWidget *page = adw_preferences_page_new();

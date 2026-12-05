@@ -122,6 +122,9 @@ void        model_set_text(model_setting s, const char *v);
 uint32_t    model_color(model_setting s);
 void        model_set_color(model_setting s, uint32_t rgba);
 void        model_set_exclude_apps(const char *const *apps, int n);
+/* Modifier bits for people, also several of them as the config allows:
+ * "Shift", "Alt+Shift", "None". */
+const char *model_modifier_name(unsigned bits);
 /* Writes the built-in value of each setting in the list. */
 void        model_restore(const model_setting *settings, int n);
 
@@ -136,6 +139,15 @@ bool model_can_edit_shortcut(const char *variable);
 void model_set_shortcut(const char *variable, keyid key, unsigned mods);
 /* Another program grabs the chord that starts mouse mode. */
 bool model_activation_taken(void);
+/* Why `key`+`mods` can't be the chord that starts `mode` ("normal" or "hint"),
+ * or NULL when it can. A mode shortcut fires everywhere, so it must not type
+ * text, take a shortcut every app has, start the other mode, or be grabbed by
+ * another program. The message lives until the next call. */
+const char *model_shortcut_problem(const char *mode, keyid key, unsigned mods);
+/* The i3 config line that makes i3 start `mode` with its chord: "bindsym
+ * Mod4+m exec --no-startup-id i3-mouse --mode normal". The built-in chord when
+ * the config has none. g_free it. */
+char *model_i3_binding(const char *mode);
 
 /* ---- status ---- */
 
@@ -176,9 +188,13 @@ const char *model_exec_line(void);                           /* "exec --no-start
 
 /* ---- files and diagnostics ---- */
 
-void  model_open_config(GtkWindow *parent);                  /* creates it from the built-in one if needed */
-void  model_reveal_config(GtkWindow *parent);                /* its folder in the file manager */
-void  model_open_log(GtkWindow *parent);
+/* Called when a file could not be opened, with the widget that asked and a
+ * line for people: "Couldn't open the log". Not called once `from` is gone. */
+typedef void (*model_open_failed)(GtkWidget *from, const char *message);
+/* `from` is the widget that asks (its window is the parent), or NULL. */
+void  model_open_config(GtkWidget *from, model_open_failed failed);    /* created from the built-in one if needed */
+void  model_reveal_config(GtkWidget *from, model_open_failed failed);  /* its folder in the file manager */
+void  model_open_log(GtkWidget *from, model_open_failed failed);
 char *model_diagnostics(void);                               /* for "Copy diagnostics"; g_free it */
 void  model_copy_diagnostics(void);                          /* to the clipboard */
 
@@ -205,6 +221,8 @@ void model_capture_record(GtkWidget *owner, capture_done done, gpointer data);
 void model_capture_view(GtkWidget *owner);
 void model_capture_stop(void);
 capture_purpose model_capture_purpose(void);
+/* The widget that started the capture running now, or NULL. */
+GtkWidget *model_capture_owner(void);
 /* The recent events while viewing, newest first; returns how many (at most 12). */
 int  model_capture_events(const capture_event **events);
 

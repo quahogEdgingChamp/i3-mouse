@@ -36,7 +36,7 @@ static char *mouse_mode_intro(void)
 
 static char *modifier_spec(const char *letter, unsigned mod)
 {
-    return g_strdup_printf("%s %s", letter, mod ? describe_modifier(mod) : "–");
+    return g_strdup_printf("%s %s", letter, mod ? model_modifier_name(mod) : "–");
 }
 
 static char *fast_spec(void) { return modifier_spec("F", model()->values.fast_modifier); }
@@ -49,7 +49,7 @@ static char *speed_text(const char *what, double multiplier, unsigned mod, const
         return g_strdup_printf("Hold for <b>%s</b>, ×%g. No key is set for it: choose one in Settings › Movement.",
                                what, multiplier);
     return g_strdup_printf("Hold for <b>%s</b>, ×%g.%s %s is the setting. On a keyboard with home-row mods, %s is %s.",
-                           what, multiplier, extra, describe_modifier(mod), letter, describe_modifier(mod));
+                           what, multiplier, extra, model_modifier_name(mod), letter, model_modifier_name(mod));
 }
 
 static char *fast_text(void)
@@ -301,7 +301,7 @@ static void build_home_row(GtkWidget *page)
                                    "(<tt>RSFT_T(KC_J)</tt>, not <tt>LSFT_T(KC_J)</tt>). Or hold your NAV layer and use "
                                    "the arrow keys, which always work."));
     GtkWidget *buttons = part_buttons(s);
-    part_settings_button(buttons, "Open Settings", PANE_KEYS);
+    part_settings_button(buttons, "Open Advanced Settings", PANE_ADVANCED);
 
     part_add(page, widget_callout_new("i3m-info-symbolic", NULL,
                                       "Taps never have this problem. A tapped <b>J</b> is always a <b>j</b>."));

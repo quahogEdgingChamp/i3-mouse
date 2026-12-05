@@ -24,12 +24,12 @@ static const config *look(double font_size)
     return &c;
 }
 
-/* Points as the overlay draws them: the backend's scale, over what GTK
- * already scales the drawing area by. */
-static double point_scale(GtkWidget *w)
-{
-    return fmax(0.5, app_scale() / gtk_widget_get_scale_factor(w));
-}
+/* draw.c's points are GTK's logical pixels here: GTK already maps them to
+ * device pixels by the window's scale factor. The backend's scale (Xft.dpi /
+ * 96) is not applied on top: on X11 GTK keeps scale factor 1 at Xft.dpi 192
+ * and only draws text larger, so the previews would double and overlap. They
+ * show the look, not the size on screen. */
+#define POINT 1.0
 
 /* About as wide as draw_hint makes a label: monospace letters of 0.6 em and 5 pt padding a side. */
 static double hint_width(const char *label, double font_size, double scale)
@@ -80,8 +80,8 @@ static int preview_labels(char labels[][16], int n)
 
 static void paint_hints(GtkDrawingArea *a, cairo_t *cr, int w, int h, gpointer data)
 {
-    (void)data;
-    double scale = point_scale(GTK_WIDGET(a));
+    (void)a; (void)data;
+    double scale = POINT;
     /* a neutral grey, so no colour of the labels is favoured or lost */
     rounded(cr, w, h, 8);
     cairo_pattern_t *bg = cairo_pattern_create_linear(0, 0, 0, h);
@@ -168,7 +168,7 @@ static void paint_caption(GtkWidget *w, cairo_t *cr, double cx, double y, const 
 static void paint_look(GtkDrawingArea *a, cairo_t *cr, int w, int h, gpointer data)
 {
     (void)data;
-    double scale = point_scale(GTK_WIDGET(a));
+    double scale = POINT;
     const settings_values *v = &model()->values;
     paint_backdrop(cr, w, h);
 
