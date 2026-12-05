@@ -99,8 +99,17 @@ glib 2.88.4, gtk4 4.22.5, libadwaita 1.9.4, cairo 1.18.6, pango 1.57.1.
 - `gtk-application-prefer-dark-theme=true` in settings.ini makes libadwaita warn at
   start ("unsupported"); clear the GtkSettings property before it initialises.
 - The GDK X11 backend is deprecated since GTK 4.17.4 (GTK blog 2025-02) but works,
-  with no runtime warning. Unverified: i3 floating non-resizable windows (GDK sets
-  min == max size hints, gdksurface-x11.c).
+  with no runtime warning.
+- i3 floats a window with min == max size only if the hints are there when it first
+  maps, and GTK sets them after mapping: set WM_NORMAL_HINTS on the X window before
+  it maps (verified in the Xvfb + i3 sandbox, 2026-12-04).
+- GTK resets LC_NUMERIC from the environment at init; the config parser uses strtod,
+  so set LC_NUMERIC back to "C" after gtk_init (verified).
+- GTK installs its own process-wide X error handler when it opens its display:
+  chain ours to the previous one (XSetErrorHandler returns it) and forward errors of
+  other connections, or BadAccess from XGrabKey goes unseen (verified).
+- A keyboard grab by our own Xlib connection makes GDK see the window lose focus:
+  a shortcut recorder must not stop on focus-out while it holds the grab (verified).
 
 ## Tray
 - i3bar speaks only XEmbed; snixembed bridges StatusNotifierItem into it. Left click
@@ -111,8 +120,17 @@ glib 2.88.4, gtk4 4.22.5, libadwaita 1.9.4, cairo 1.18.6, pango 1.57.1.
 - snixembed ignores AttentionIconName: show states by changing IconName/IconPixmap.
 - The GNOME AppIndicator extension recolours IconName "*-symbolic" (with
   IconThemePath) and shows IconPixmap as is (appIndicator.js). Unverified for KDE.
-- libdbusmenu (inside snixembed) has segfaulted when a tray app's menu changes or
-  leaves the bus (local experience; Fedora abrt reports): keep the root item stable.
+- snixembed (libdbusmenu-gtk3) segfaults in root_changed when a menu's
+  LayoutUpdated arrives just as the item leaves the bus: quitting during a mode
+  crashed it 2/2, toggling the item off within ~20 ms of on 4/5. Retire the tray
+  before the state changes on quit, and keep the item up ≥ 1 s (verified 2026-12-04).
+- snixembed ignores Status "Passive" (hide the item by closing its own D-Bus
+  connection), never calls SecondaryActivate (middle click), and logs Gtk-CRITICAL
+  for the dbusmenu "shortcut" property (no accel group): don't send it (verified).
+- Trays recolour a symbolic icon by setting every shape's fill: draw glyphs as
+  filled shapes, not strokes (a stroked ring became a disc; verified). Icon themes
+  such as Breeze ship coloured art under the standard -symbolic names: ship own
+  names for icons that must take the accent colour (verified).
 
 ## X11 input
 - A keyboard grab left on when a screen locker starts locks the user out (warpd #194);
@@ -130,3 +148,13 @@ glib 2.88.4, gtk4 4.22.5, libadwaita 1.9.4, cairo 1.18.6, pango 1.57.1.
   draw (warpd #134).
 - Wayland: XTest from Xwayland reaches only X11 windows, unless the compositor routes
   it through libei with a portal prompt (KWin MR 5619): call Wayland unsupported.
+- i3 maps a full-screen InputOnly override-redirect window while a border is
+  dragged: ignore InputOnly windows when looking for screen lockers (verified).
+- slock and xscreensaver grab before they map: only logind Lock, the X screen saver
+  (MIT-SCREEN-SAVER, via xcb-screensaver, as xss-lock uses) or an idle limit can
+  release the keyboard in time (verified with a slock-like test program).
+- XI2 raw key events reach a client even while a screen locker holds the keyboard:
+  a key viewer must stop listening while the screen is locked (verified).
+- dbus-run-session reads the system's service files, so a test bus can start real
+  desktop services (portals, ksecretd) with the real DISPLAY: give it a config with
+  no service folders (verified).
