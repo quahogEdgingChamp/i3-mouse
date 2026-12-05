@@ -276,6 +276,18 @@ void model_set_onboarded(bool done)
 
 /* ---------------------------------------------------------------- live state */
 
+/* Copies text as valid UTF-8, cut between characters when it is too long:
+ * it goes into GTK labels and D-Bus strings, which refuse anything else (the
+ * engine's error is itself cut at 511 bytes, maybe inside a character). */
+static void copy_text(char *dst, size_t size, const char *src)
+{
+    g_autofree char *valid = g_utf8_make_valid(src, -1);
+    size_t n = strlen(valid);
+    if (n >= size) n = (size_t)(g_utf8_find_prev_char(valid, valid + size) - valid);
+    memcpy(dst, valid, n);
+    dst[n] = 0;
+}
+
 /* "Super+m" as people read it: "Super+M". */
 static void chord_label(const char *config_chord, char *out, size_t len)
 {
@@ -291,19 +303,19 @@ static void chord_label(const char *config_chord, char *out, size_t len)
 void model_refresh(void)
 {
     ensure_loaded();
-    snprintf(M.mode, sizeof M.mode, "%s", engine_mode_name());
-    snprintf(M.problem, sizeof M.problem, "%s", app_problem());
+    copy_text(M.mode, sizeof M.mode, engine_mode_name());
+    copy_text(M.problem, sizeof M.problem, app_problem());
     M.keyboard_busy = app_keyboard_busy();
     M.paused = app_paused();
     M.compositor = app_compositor();
-    snprintf(M.front_app, sizeof M.front_app, "%s", app_front_app());
+    copy_text(M.front_app, sizeof M.front_app, app_front_app());
     M.front_excluded = app_front_excluded();
     int n = app_conflicts(M.conflicts, MODEL_MAX_CONFLICTS);
     M.nconflicts = n < MODEL_MAX_CONFLICTS ? n : MODEL_MAX_CONFLICTS;
     for (int i = 0; i < M.nconflicts; i++)
         chord_label(M.conflicts[i], M.conflict_labels[i], sizeof M.conflict_labels[i]);
-    snprintf(M.config_path, sizeof M.config_path, "%s", engine_config_path());
-    snprintf(M.config_error, sizeof M.config_error, "%s", engine_last_error());
+    copy_text(M.config_path, sizeof M.config_path, engine_config_path());
+    copy_text(M.config_error, sizeof M.config_error, engine_last_error());
     /* while a change waits to be written, the engine still has the old value */
     const config *c = engine_config();
     if (c && !store_has_pending()) values_from_config(c, &M.values);
@@ -322,7 +334,7 @@ void model_set_paused(bool paused)
 void model_set_write_error(const char *message)
 {
     if (!strcmp(M.write_error, message)) return;
-    g_strlcpy(M.write_error, message, sizeof M.write_error);
+    copy_text(M.write_error, sizeof M.write_error, message);
     model_changed();
 }
 
@@ -351,10 +363,12 @@ uint32_t model_color(model_setting s) { return *(uint32_t *)field(&M.values, s);
 void model_set_number(model_setting s, double v)
 {
     g_return_if_fail(SETTINGS[s].kind == SETTING_NUMBER);
-    if (model_number(s) == v) return;
-    *(double *)field(&M.values, s) = v;
-    char buf[64];
+    /* the same once written (three decimals) is no change: 0.30000000000000004 is 0.3 */
+    char buf[64], old[64];
     store_format_number(v, buf, sizeof buf);
+    store_format_number(model_number(s), old, sizeof old);
+    if (!strcmp(buf, old)) return;
+    *(double *)field(&M.values, s) = v;
     write1(s, buf);
 }
 
@@ -492,7 +506,7 @@ const char *model_status_line(void)
         char title[64];
         describe_mode_title(M.mode, title, sizeof title);
         g_autofree char *lower = g_utf8_strdown(title, -1);
-        snprintf(line, sizeof line, "%s", lower);
+        copy_text(line, sizeof line, lower);
         return line;
     }
     return "ready";
@@ -511,19 +525,38 @@ static char *autostart_path(void)
     return g_build_filename(g_get_user_config_dir(), "autostart", APP_ID ".desktop", NULL);
 }
 
-/* The command that starts this copy: plain "i3-mouse" when that is what PATH
- * finds, the full path of the running binary otherwise. */
-static const char *exec_command(void)
+/* The program that starts this copy: plain "i3-mouse" when that is what
+ * PATH finds, the full path of the running binary otherwise. A binary
+ * replaced while it runs (an update, make install) reads "... (deleted)". */
+static const char *program(void)
 {
-    static char cmd[PATH_MAX + 2];
-    if (cmd[0]) return cmd;
+    static char *prog;
+    if (prog) return prog;
     g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (exe && g_str_has_suffix(exe, " (deleted)")) exe[strlen(exe) - strlen(" (deleted)")] = 0;
     g_autofree char *found = g_find_program_in_path("i3-mouse");
     char a[PATH_MAX], b[PATH_MAX];
-    if (!exe || (found && realpath(found, a) && realpath(exe, b) && !strcmp(a, b))) snprintf(cmd, sizeof cmd, "i3-mouse");
-    else if (strpbrk(exe, " \t\"'\\$`")) snprintf(cmd, sizeof cmd, "\"%s\"", exe);
-    else snprintf(cmd, sizeof cmd, "%s", exe);
-    return cmd;
+    bool same = found && exe && realpath(found, a) && realpath(exe, b) && !strcmp(a, b);
+    prog = g_strdup(!exe || same ? "i3-mouse" : exe);
+    return prog;
+}
+
+/* Characters that make a desktop entry or a shell want the program quoted. */
+#define NEEDS_QUOTES " \t\n\"'\\><~|&;$*?#()`"
+
+/* The program as the Exec value of a desktop entry, quoted by its rules:
+ * inside double quotes ", `, $ and \ take a backslash; % is always doubled. */
+static char *desktop_exec(const char *prog)
+{
+    bool quote = strpbrk(prog, NEEDS_QUOTES) != NULL;
+    GString *s = g_string_new(quote ? "\"" : "");
+    for (const char *p = prog; *p; p++) {
+        if (*p == '%') g_string_append_c(s, '%');
+        else if (quote && strchr("\"`$\\", *p)) g_string_append_c(s, '\\');
+        g_string_append_c(s, *p);
+    }
+    if (quote) g_string_append_c(s, '"');
+    return g_string_free(s, FALSE);
 }
 
 bool model_open_at_login(void)
@@ -555,15 +588,19 @@ void model_set_open_at_login(bool on)
         model_changed();
         return;
     }
-    g_autofree char *text = g_strdup_printf("[Desktop Entry]\n"
-                                            "Type=Application\n"
-                                            "Name=i3-mouse\n"
-                                            "Comment=Move the pointer, click and scroll from the keyboard\n"
-                                            "Exec=%s\n"
-                                            "Icon=" APP_ID "\n"
-                                            "Terminal=false\n"
-                                            "X-GNOME-Autostart-enabled=true\n",
-                                            exec_command());
+    /* GKeyFile adds the string escapes of the format on top of the Exec quoting */
+    g_autoptr(GKeyFile) kf = g_key_file_new();
+    g_autofree char *exec = desktop_exec(program());
+    const char *group = G_KEY_FILE_DESKTOP_GROUP;
+    g_key_file_set_string(kf, group, G_KEY_FILE_DESKTOP_KEY_TYPE, G_KEY_FILE_DESKTOP_TYPE_APPLICATION);
+    g_key_file_set_string(kf, group, G_KEY_FILE_DESKTOP_KEY_NAME, "i3-mouse");
+    g_key_file_set_string(kf, group, G_KEY_FILE_DESKTOP_KEY_COMMENT,
+                          "Move the pointer, click and scroll from the keyboard");
+    g_key_file_set_string(kf, group, G_KEY_FILE_DESKTOP_KEY_EXEC, exec);
+    g_key_file_set_string(kf, group, G_KEY_FILE_DESKTOP_KEY_ICON, APP_ID);
+    g_key_file_set_boolean(kf, group, G_KEY_FILE_DESKTOP_KEY_TERMINAL, FALSE);
+    g_key_file_set_boolean(kf, group, "X-GNOME-Autostart-enabled", TRUE);
+    g_autofree char *text = g_key_file_to_data(kf, NULL, NULL);
     g_autofree char *dir = g_path_get_dirname(path);
     GError *err = NULL;
     if (g_mkdir_with_parents(dir, 0755) != 0 || !g_file_set_contents(path, text, -1, &err)) {
@@ -608,7 +645,10 @@ bool model_autostart_needs_exec(void)
 const char *model_exec_line(void)
 {
     static char line[PATH_MAX + 32];
-    snprintf(line, sizeof line, "exec --no-startup-id %s", exec_command());
+    /* i3 hands the rest of the line to sh */
+    const char *prog = program();
+    g_autofree char *quoted = strpbrk(prog, NEEDS_QUOTES) ? g_shell_quote(prog) : g_strdup(prog);
+    snprintf(line, sizeof line, "exec --no-startup-id %s", quoted);
     return line;
 }
 
@@ -716,7 +756,8 @@ static int nevents;
 static capture_done on_chord;
 static gpointer on_chord_data;
 static GtkWindow *owner_window;     /* weak */
-static gulong owner_handlers[2];
+static GtkWidget *owner_widget;     /* weak: the recorder's done(data) may belong to it */
+static gulong owner_handlers[2], owner_widget_handler;
 
 static void forget_owner(void)
 {
@@ -724,7 +765,10 @@ static void forget_owner(void)
         if (owner_window && owner_handlers[i]) g_signal_handler_disconnect(owner_window, owner_handlers[i]);
         owner_handlers[i] = 0;
     }
+    if (owner_widget && owner_widget_handler) g_signal_handler_disconnect(owner_widget, owner_widget_handler);
+    owner_widget_handler = 0;
     g_clear_weak_pointer(&owner_window);
+    g_clear_weak_pointer(&owner_widget);
 }
 
 /* Never keep listening once the user is in another window. */
@@ -734,23 +778,28 @@ static void owner_active_changed(GtkWindow *w, GParamSpec *p, gpointer data)
     if (!gtk_window_is_active(w)) model_capture_stop();
 }
 
-static void owner_unmapped(GtkWidget *w, gpointer data)
+/* The window unmapped, or the owner widget is destroyed. */
+static void owner_gone(GtkWidget *w, gpointer data)
 {
     (void)w; (void)data;
     model_capture_stop();
 }
 
-/* Viewing stops when the window stops being active. Recording grabs the
- * keyboard, and X reports that grab to the window as losing focus, so it stops
- * only when the window goes away, and otherwise after one chord or Esc. While
- * it runs no other app gets a key anyway. */
+/* Capture stops when the owner widget is destroyed or its window goes away.
+ * Viewing also stops when the window stops being active. Recording grabs the
+ * keyboard, and X reports that grab to the window as losing focus, so it
+ * otherwise stops only after one chord or Esc; while it runs no other app
+ * gets a key anyway. */
 static void watch_owner(GtkWidget *owner, bool while_active)
 {
     forget_owner();
-    GtkRoot *root = owner ? gtk_widget_get_root(owner) : NULL;
+    if (!owner) return;
+    g_set_weak_pointer(&owner_widget, owner);
+    owner_widget_handler = g_signal_connect(owner, "destroy", G_CALLBACK(owner_gone), NULL);
+    GtkRoot *root = gtk_widget_get_root(owner);
     if (!GTK_IS_WINDOW(root)) return;
     g_set_weak_pointer(&owner_window, GTK_WINDOW(root));
-    owner_handlers[0] = g_signal_connect(root, "unmap", G_CALLBACK(owner_unmapped), NULL);
+    owner_handlers[0] = g_signal_connect(root, "unmap", G_CALLBACK(owner_gone), NULL);
     if (while_active)
         owner_handlers[1] = g_signal_connect(root, "notify::is-active", G_CALLBACK(owner_active_changed), NULL);
 }

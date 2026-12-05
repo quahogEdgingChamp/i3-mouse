@@ -297,9 +297,9 @@ static void fake_plain(GSimpleAction *a, GVariant *p, gpointer d)
     }
     const app_model *m = model();
     fprintf(stderr, "fake: model mode=%s paused=%d speed=%g scroll_invert=%d capture=%d write_error='%s' "
-                    "config_error='%s' setup_needed=%d status='%s'\n",
+                    "config_error='%s' setup_needed=%d status='%s' tray=%d\n",
             m->mode, m->paused, m->values.speed, m->values.scroll_invert, model_capture_purpose(), m->write_error,
-            m->config_error, model_setup_needed(), model_status_line());
+            m->config_error, model_setup_needed(), model_status_line(), m->tray_available);
 }
 
 /* Every widget of widgets.h in one window, to check their look. */

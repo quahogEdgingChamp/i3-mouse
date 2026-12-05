@@ -111,7 +111,16 @@ static GDBusNodeInfo *node;
 static GDBusConnection *conn;          /* the item's own connection; NULL while hidden */
 static guint item_reg, menu_reg, watch_id;
 static guint listen_id;
-static bool started, watcher_up, registered, registering;
+static bool started, watcher_up, registered, registering, retried;
+static guint generation;               /* bumps with each connection, so late replies to an old one are ignored */
+static gint64 opened_at;
+static guint close_timer, retry_timer;
+
+/* snixembed fetches the layout of a new item for a moment; an item that
+ * leaves the bus meanwhile crashes it (libdbusmenu). So an item stays up at
+ * least this long, even when "Show tray icon" is switched off at once. */
+#define MIN_UP_US (1000 * 1000)
+#define RETRY_MS  1000
 
 /* what the hosts were last told, to signal only real changes */
 static draw_glyph_kind shown_glyph = (draw_glyph_kind)-1;
@@ -153,9 +162,6 @@ typedef struct {
     char        label[320];
     bool        enabled;
     int         toggle;         /* -1: no checkmark, else its state */
-    bool        has_chord;
-    keyid       key;
-    unsigned    mods;
     menu_action action;
 } menu_item;
 
@@ -166,16 +172,23 @@ enum {
 };
 
 #define MAX_ITEMS 32
+#define MENU_TEXT_MAX 80   /* characters of a config error shown in the menu */
 static menu_item items[MAX_ITEMS];
 static int nitems;
 
-/* dbusmenu labels mark mnemonics with "_"; a real one is written "__". */
+/* dbusmenu labels mark mnemonics with "_"; a real one is written "__". A
+ * label goes into a D-Bus string, which must be valid UTF-8: the text is made
+ * valid first, and a long one is cut between characters. */
 static void set_label(menu_item *it, const char *text)
 {
+    g_autofree char *valid = g_utf8_make_valid(text, -1);
     size_t o = 0;
-    for (const char *p = text; *p && o + 2 < sizeof it->label; p++) {
+    for (const char *p = valid; *p; p = g_utf8_next_char(p)) {
+        size_t len = (size_t)(g_utf8_next_char(p) - p) + (*p == '_');
+        if (o + len >= sizeof it->label) break;
         if (*p == '_') it->label[o++] = '_';
-        it->label[o++] = *p;
+        memcpy(it->label + o, p, (size_t)(g_utf8_next_char(p) - p));
+        o += (size_t)(g_utf8_next_char(p) - p);
     }
     it->label[o] = 0;
 }
@@ -189,14 +202,10 @@ static menu_item *add(int id, const char *label, menu_action action, bool enable
     return it;
 }
 
-static void add_mode(int id, const char *label, const char *mode, menu_action action, bool enabled)
-{
-    menu_item *it = add(id, label, action, enabled);
-    it->has_chord = model_activation(mode, &it->key, &it->mods);
-}
-
 /* The menu is rebuilt each time it opens and on every change, so it always
- * shows the live state. */
+ * shows the live state. Its items carry no "shortcut": snixembed's
+ * libdbusmenu-gtk3 has no accel group to show one in and logs a Gtk-CRITICAL
+ * per item instead; Settings and Help show the chords. */
 static void build_menu(void)
 {
     const app_model *m = model();
@@ -207,7 +216,10 @@ static void build_menu(void)
     if (m->problem[0]) add(ID_PROBLEM, m->problem, DO_NOTHING, false);
     if (m->keyboard_busy) add(ID_BUSY, "Another program holds the keyboard", DO_NOTHING, false);
     if (m->config_error[0]) {
-        snprintf(text, sizeof text, "Config error: %s", m->config_error);
+        /* a menu as wide as a long error would not fit the screen; the file says the rest */
+        g_autofree char *start = g_utf8_substring(m->config_error, 0, MENU_TEXT_MAX);
+        bool cut = g_utf8_strlen(m->config_error, -1) > MENU_TEXT_MAX;
+        snprintf(text, sizeof text, "Config error: %s%s", start, cut ? "…" : "");
         add(ID_CONFIG_ERROR, text, DO_OPEN_CONFIG, true);
     }
     for (int i = 0; i < m->nconflicts; i++) {
@@ -218,13 +230,11 @@ static void build_menu(void)
 
     bool ready = !m->problem[0] && !m->paused;
     if (!strcmp(m->mode, "default")) {
-        add_mode(ID_MOUSE, "Mouse Mode", "normal", DO_MOUSE, ready);
-        add_mode(ID_HINT, "Hint Mode", "hint", DO_HINT, ready);
-        if (model_has_mode("grid")) add_mode(ID_GRID, "Grid Mode", "grid", DO_GRID, ready);
+        add(ID_MOUSE, "Mouse Mode", DO_MOUSE, ready);
+        add(ID_HINT, "Hint Mode", DO_HINT, ready);
+        if (model_has_mode("grid")) add(ID_GRID, "Grid Mode", DO_GRID, ready);
     } else {
-        menu_item *it = add(ID_TYPING, "Back to Typing", DO_TYPING, true);
-        it->has_chord = true;
-        it->key = KEY_ESCAPE;
+        add(ID_TYPING, "Back to Typing", DO_TYPING, true);
     }
     add(ID_PAUSE, "Pause i3-mouse", DO_PAUSE, true)->toggle = m->paused;
     add(ID_SEP_WINDOWS, NULL, DO_NOTHING, true);
@@ -253,22 +263,6 @@ static bool wanted(const char *name, GVariant *names)
     return false;
 }
 
-/* The chord as dbusmenu wants it: [["Super", "m"]], key names as X keysyms. */
-static GVariant *shortcut(keyid key, unsigned mods)
-{
-    GVariantBuilder combo;
-    g_variant_builder_init(&combo, G_VARIANT_TYPE("as"));
-    if (mods & MOD_SUPER) g_variant_builder_add(&combo, "s", "Super");
-    if (mods & MOD_CTRL) g_variant_builder_add(&combo, "s", "Control");
-    if (mods & MOD_ALT) g_variant_builder_add(&combo, "s", "Alt");
-    if (mods & MOD_SHIFT) g_variant_builder_add(&combo, "s", "Shift");
-    g_variant_builder_add(&combo, "s", key_name(key));
-    GVariantBuilder all;
-    g_variant_builder_init(&all, G_VARIANT_TYPE("aas"));
-    g_variant_builder_add_value(&all, g_variant_builder_end(&combo));
-    return g_variant_builder_end(&all);
-}
-
 static GVariant *item_props(int id, GVariant *names)
 {
     GVariantBuilder b;
@@ -292,8 +286,6 @@ static GVariant *item_props(int id, GVariant *names)
         if (wanted("toggle-state", names))
             g_variant_builder_add(&b, "{sv}", "toggle-state", g_variant_new_int32(it->toggle));
     }
-    if (it->has_chord && wanted("shortcut", names))
-        g_variant_builder_add(&b, "{sv}", "shortcut", shortcut(it->key, it->mods));
     return g_variant_builder_end(&b);
 }
 
@@ -312,8 +304,8 @@ static GString *menu_fingerprint(void)
 {
     GString *s = g_string_new(NULL);
     for (int i = 0; i < nitems; i++)
-        g_string_append_printf(s, "%d|%d|%s|%d|%d|%d|%d|%u\n", items[i].id, items[i].separator, items[i].label,
-                               items[i].enabled, items[i].toggle, items[i].has_chord, items[i].key, items[i].mods);
+        g_string_append_printf(s, "%d|%d|%s|%d|%d\n", items[i].id, items[i].separator, items[i].label,
+                               items[i].enabled, items[i].toggle);
     return s;
 }
 
@@ -502,18 +494,36 @@ static void emit(const char *path, const char *iface, const char *signal, GVaria
     }
 }
 
-static void registered_cb(GObject *source, GAsyncResult *res, gpointer data)
+static void register_item(void);
+
+static gboolean retry_register(gpointer data)
 {
     (void)data;
+    retry_timer = 0;
+    register_item();
+    return G_SOURCE_REMOVE;
+}
+
+static void registered_cb(GObject *source, GAsyncResult *res, gpointer data)
+{
     GError *err = NULL;
     g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), res, &err);
+    if (!conn || GPOINTER_TO_UINT(data) != generation) {   /* for a connection closed since */
+        g_clear_error(&err);
+        return;
+    }
     registering = false;
     if (!reply) {
         log_once("RegisterStatusNotifierItem", err);
         g_error_free(err);
+        if (!retried) {   /* a watcher that has just started may not answer yet */
+            retried = true;
+            retry_timer = g_timeout_add(RETRY_MS, retry_register, NULL);
+        }
         return;
     }
     registered = true;
+    model_set_tray_available(true);
 }
 
 static void register_item(void)
@@ -522,7 +532,29 @@ static void register_item(void)
     registering = true;
     g_dbus_connection_call(conn, WATCHER_NAME, "/StatusNotifierWatcher", WATCHER_NAME, "RegisterStatusNotifierItem",
                            g_variant_new("(s)", g_dbus_connection_get_unique_name(conn)), NULL,
-                           G_DBUS_CALL_FLAGS_NONE, -1, NULL, registered_cb, NULL);
+                           G_DBUS_CALL_FLAGS_NONE, -1, NULL, registered_cb, GUINT_TO_POINTER(generation));
+}
+
+static void clear_source(guint *id)
+{
+    if (*id) g_source_remove(*id);
+    *id = 0;
+}
+
+/* Hosts drop the item as soon as its bus name is gone. */
+static void close_connection(void)
+{
+    clear_source(&retry_timer);
+    clear_source(&close_timer);
+    if (conn) {
+        if (item_reg) g_dbus_connection_unregister_object(conn, item_reg);
+        if (menu_reg) g_dbus_connection_unregister_object(conn, menu_reg);
+        item_reg = menu_reg = 0;
+        g_dbus_connection_close_sync(conn, NULL, NULL);
+        g_clear_object(&conn);
+    }
+    registered = registering = false;
+    model_set_tray_available(false);
 }
 
 static bool open_connection(void)
@@ -547,30 +579,31 @@ static bool open_connection(void)
     if (!menu_reg) {
         log_once("exporting the item", err);
         g_clear_error(&err);
+        close_connection();
+        return false;
     }
+    generation++;
+    opened_at = g_get_monotonic_time();
+    retried = false;
     return true;
 }
 
-/* Hosts drop the item as soon as its bus name is gone. */
-static void close_connection(void)
-{
-    if (!conn) return;
-    if (item_reg) g_dbus_connection_unregister_object(conn, item_reg);
-    if (menu_reg) g_dbus_connection_unregister_object(conn, menu_reg);
-    item_reg = menu_reg = 0;
-    g_dbus_connection_close_sync(conn, NULL, NULL);
-    g_clear_object(&conn);
-    registered = registering = false;
-}
+static gboolean close_later(gpointer data);
 
 /* Brings the item in line with the model: there or not, and what it shows. */
 static void sync_item(gpointer data)
 {
     (void)data;
     if (!model_show_tray()) {
-        close_connection();
+        gint64 up = g_get_monotonic_time() - opened_at;
+        if (conn && up < MIN_UP_US) {
+            if (!close_timer) close_timer = g_timeout_add((guint)((MIN_UP_US - up) / 1000) + 1, close_later, NULL);
+        } else {
+            close_connection();
+        }
         return;
     }
+    clear_source(&close_timer);
     if (watcher_up && open_connection()) register_item();
 
     build_menu();
@@ -593,12 +626,21 @@ static void sync_item(gpointer data)
     }
 }
 
+static gboolean close_later(gpointer data)
+{
+    (void)data;
+    close_timer = 0;
+    sync_item(NULL);
+    return G_SOURCE_REMOVE;
+}
+
+/* The tray counts as there once a watcher has taken the item. */
 static void watcher_appeared(GDBusConnection *c, const char *name, const char *owner, gpointer data)
 {
     (void)c; (void)name; (void)owner; (void)data;
     watcher_up = true;
-    registered = false;   /* a new watcher knows nothing of us */
-    model_set_tray_available(true);
+    registered = registering = false;   /* a new watcher knows nothing of us */
+    retried = false;
     sync_item(NULL);
 }
 

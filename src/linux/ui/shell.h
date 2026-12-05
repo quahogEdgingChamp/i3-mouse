@@ -30,6 +30,7 @@ void tray_stop(void);
  * folder under $XDG_RUNTIME_DIR, adds it to GTK's icon theme and returns it
  * (the tray's IconThemePath). Once per process. */
 const char *icons_install(void);
+void        icons_remove(void);                           /* on quit: what icons_install wrote */
 const char *icons_glyph_name(draw_glyph_kind g);          /* "local.i3mouse-idle-symbolic" */
 /* The glyph as StatusNotifierItem pixmaps, a(iiay) in several sizes, light
  * for dark bars. Owned by icons.c. */
