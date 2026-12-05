@@ -274,6 +274,7 @@ void ui_quit(void)
     for (int k = 0; k < UI_WINDOW_COUNT; k++)
         if (windows[k]) gtk_window_destroy(windows[k]);
     tray_stop();
+    icons_remove();
     g_application_release(G_APPLICATION(app));
     g_application_quit(G_APPLICATION(app));
 }

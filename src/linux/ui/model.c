@@ -276,6 +276,18 @@ void model_set_onboarded(bool done)
 
 /* ---------------------------------------------------------------- live state */
 
+/* Copies text as valid UTF-8, cut between characters when it is too long:
+ * it goes into GTK labels and D-Bus strings, which refuse anything else (the
+ * engine's error is itself cut at 511 bytes, maybe inside a character). */
+static void copy_text(char *dst, size_t size, const char *src)
+{
+    g_autofree char *valid = g_utf8_make_valid(src, -1);
+    size_t n = strlen(valid);
+    if (n >= size) n = (size_t)(g_utf8_find_prev_char(valid, valid + size) - valid);
+    memcpy(dst, valid, n);
+    dst[n] = 0;
+}
+
 /* "Super+m" as people read it: "Super+M". */
 static void chord_label(const char *config_chord, char *out, size_t len)
 {
@@ -291,19 +303,19 @@ static void chord_label(const char *config_chord, char *out, size_t len)
 void model_refresh(void)
 {
     ensure_loaded();
-    snprintf(M.mode, sizeof M.mode, "%s", engine_mode_name());
-    snprintf(M.problem, sizeof M.problem, "%s", app_problem());
+    copy_text(M.mode, sizeof M.mode, engine_mode_name());
+    copy_text(M.problem, sizeof M.problem, app_problem());
     M.keyboard_busy = app_keyboard_busy();
     M.paused = app_paused();
     M.compositor = app_compositor();
-    snprintf(M.front_app, sizeof M.front_app, "%s", app_front_app());
+    copy_text(M.front_app, sizeof M.front_app, app_front_app());
     M.front_excluded = app_front_excluded();
     int n = app_conflicts(M.conflicts, MODEL_MAX_CONFLICTS);
     M.nconflicts = n < MODEL_MAX_CONFLICTS ? n : MODEL_MAX_CONFLICTS;
     for (int i = 0; i < M.nconflicts; i++)
         chord_label(M.conflicts[i], M.conflict_labels[i], sizeof M.conflict_labels[i]);
-    snprintf(M.config_path, sizeof M.config_path, "%s", engine_config_path());
-    snprintf(M.config_error, sizeof M.config_error, "%s", engine_last_error());
+    copy_text(M.config_path, sizeof M.config_path, engine_config_path());
+    copy_text(M.config_error, sizeof M.config_error, engine_last_error());
     /* while a change waits to be written, the engine still has the old value */
     const config *c = engine_config();
     if (c && !store_has_pending()) values_from_config(c, &M.values);
@@ -322,7 +334,7 @@ void model_set_paused(bool paused)
 void model_set_write_error(const char *message)
 {
     if (!strcmp(M.write_error, message)) return;
-    g_strlcpy(M.write_error, message, sizeof M.write_error);
+    copy_text(M.write_error, sizeof M.write_error, message);
     model_changed();
 }
 
@@ -494,7 +506,7 @@ const char *model_status_line(void)
         char title[64];
         describe_mode_title(M.mode, title, sizeof title);
         g_autofree char *lower = g_utf8_strdown(title, -1);
-        snprintf(line, sizeof line, "%s", lower);
+        copy_text(line, sizeof line, lower);
         return line;
     }
     return "ready";

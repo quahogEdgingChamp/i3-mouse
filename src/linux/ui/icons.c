@@ -63,6 +63,9 @@ static void write_glyph_svg(const char *dir, draw_glyph_kind g)
     g_string_free(svg, TRUE);
 }
 
+static const int APP_ICON_SIZES[] = {48, 256};
+static char *icon_dir;   /* NULL until installed */
+
 static void write_app_icon(const char *dir, int size)
 {
     g_autofree char *sub = g_strdup_printf("%dx%d", size, size);
@@ -81,17 +84,15 @@ static void write_app_icon(const char *dir, int size)
 
 const char *icons_install(void)
 {
-    static char *dir;
-    if (dir) return dir;
-    dir = g_build_filename(g_get_user_runtime_dir(), "i3-mouse", "icons", NULL);
+    if (icon_dir) return icon_dir;
+    char *dir = icon_dir = g_build_filename(g_get_user_runtime_dir(), "i3-mouse", "icons", NULL);
     g_autofree char *status = g_build_filename(dir, "hicolor", "scalable", "status", NULL);
     if (g_mkdir_with_parents(status, 0700) != 0) {
         g_warning("i3-mouse: can't create %s", status);
         return dir;
     }
     for (int g = 0; g < GLYPH_COUNT; g++) write_glyph_svg(status, (draw_glyph_kind)g);
-    write_app_icon(dir, 48);
-    write_app_icon(dir, 256);
+    for (size_t i = 0; i < G_N_ELEMENTS(APP_ICON_SIZES); i++) write_app_icon(dir, APP_ICON_SIZES[i]);
 
     GdkDisplay *display = gdk_display_get_default();
     if (display) {
@@ -99,6 +100,37 @@ const char *icons_install(void)
         gtk_window_set_default_icon_name(APP_ID);
     }
     return dir;
+}
+
+/* Removes what icons_install wrote, file by file, and the folders once empty:
+ * without $XDG_RUNTIME_DIR they are in ~/.cache, which nobody clears. */
+void icons_remove(void)
+{
+    if (!icon_dir) return;
+    g_autofree char *status = g_build_filename(icon_dir, "hicolor", "scalable", "status", NULL);
+    for (int g = 0; g < GLYPH_COUNT; g++) {
+        g_autofree char *name = g_strconcat(icons_glyph_name((draw_glyph_kind)g), ".svg", NULL);
+        g_autofree char *path = g_build_filename(status, name, NULL);
+        g_remove(path);
+    }
+    g_rmdir(status);
+    for (size_t i = 0; i < G_N_ELEMENTS(APP_ICON_SIZES); i++) {
+        g_autofree char *sub = g_strdup_printf("%dx%d", APP_ICON_SIZES[i], APP_ICON_SIZES[i]);
+        g_autofree char *apps = g_build_filename(icon_dir, "hicolor", sub, "apps", NULL);
+        g_autofree char *png = g_build_filename(apps, APP_ID ".png", NULL);
+        g_remove(png);
+        g_rmdir(apps);
+        g_autofree char *size_dir = g_path_get_dirname(apps);
+        g_rmdir(size_dir);
+    }
+    g_autofree char *hicolor = g_build_filename(icon_dir, "hicolor", NULL);
+    g_autofree char *scalable = g_build_filename(hicolor, "scalable", NULL);
+    g_autofree char *parent = g_path_get_dirname(icon_dir);
+    g_rmdir(scalable);
+    g_rmdir(hicolor);
+    g_rmdir(icon_dir);
+    g_rmdir(parent);
+    g_clear_pointer(&icon_dir, g_free);
 }
 
 /* One size as the StatusNotifierItem spec wants it: ARGB32, not premultiplied,
