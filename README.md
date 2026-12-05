@@ -6,7 +6,7 @@
 
 <p align="center">
   Move the pointer, click, scroll and drag without leaving the keyboard: modes, <code>hjkl</code>
-  and an i3-style config.<br>
+  and an i3-style config. For macOS and for Linux with X11.<br>
   Built for a 36-key Corne with home-row mods, and at home on any keyboard.
 </p>
 
@@ -16,9 +16,9 @@
 
 ## What it does
 
-i3-mouse stays out of the way until you press its shortcut (`⌘M`). Then the keys
-drive the pointer, and a ring around the cursor shows that they do. `Esc` gives
-the keyboard back.
+i3-mouse stays out of the way until you press its shortcut (`⌘M` on a Mac,
+`Super+M` on Linux). Then the keys drive the pointer, and a ring around the cursor
+shows that they do. `Esc` gives the keyboard back.
 
 - **Mouse mode.** Hold `h j k l` to glide; the pointer accelerates. Hold `F` for
   faster or `D` for precise. `Space` clicks, `.` right-clicks, `v` drags.
@@ -29,18 +29,21 @@ the keyboard back.
 - **Scrolling.** `y` and `n` scroll, or `s` turns `h j k l` into a scroll wheel.
 - **A cheat sheet one key away.** `?` shows every key of the mode you are in.
 
-And around it, what a real Mac app needs:
+And around it, what a real desktop app needs:
 
-- a menu bar item that shows what i3-mouse is doing;
+- a menu bar item (macOS) or tray icon (Linux) that shows what i3-mouse is doing;
 - a Settings window for speeds, hints, colours, shortcuts and apps to leave alone;
 - a Help window with a guide and your current key bindings;
-- open at login, from Spotlight, from the menu bar;
-- the permission survives updates, Secure Input is detected and explained, and
-  sleep, lock screen and lost key-ups can't leave it stuck.
+- a Welcome window that checks your setup the first time;
+- open at login, from Spotlight or your app launcher;
+- lock screens, sleep and lost key-ups can't leave it stuck, and it never holds
+  the keyboard when a screen locker or password prompt needs it.
 
 Keys are physical keys, so the bindings stay put in any keyboard layout.
 
 ## Install
+
+### macOS
 
 **macOS 14 or later, Apple silicon.**
 
@@ -72,32 +75,88 @@ The first build creates a local signing certificate so that later builds keep
 the Accessibility permission. See [docs/development.md](docs/development.md).
 </details>
 
+### Linux
+
+**An X11 session: i3, or any other X11 desktop.** Wayland is not supported: an X11
+program can't read the keyboard or move the pointer there.
+
+Build it from source. The development files it needs:
+
+```sh
+# Fedora
+sudo dnf install gcc make xxd gtk4-devel libadwaita-devel libX11-devel libXtst-devel libXi-devel \
+    libXrandr-devel libXext-devel libXfixes-devel libXrender-devel libxcb-devel cairo-devel pango-devel
+# Debian, Ubuntu
+sudo apt install build-essential xxd libgtk-4-dev libadwaita-1-dev libx11-dev libxtst-dev libxi-dev \
+    libxrandr-dev libxext-dev libxfixes-dev libxrender-dev libxcb1-dev libxcb-screensaver0-dev \
+    libcairo2-dev libpango1.0-dev
+```
+
+Then:
+
+```sh
+git clone <this repository> i3-mouse && cd i3-mouse
+make test      # engine tests
+make install   # into ~/.local: the program, its desktop entry and icons; no root needed
+```
+
+Open **i3-mouse** from your app launcher, or run `i3-mouse`. The welcome window
+checks your desktop: the session, whether the shortcut is free, the compositor and
+the tray. Press `Super+M`.
+
+<p align="center">
+  <img src="docs/images/linux/settings-general-dark.png" width="720" alt="The Settings window on Linux, built with GTK 4 and libadwaita">
+</p>
+
+- **The tray icon on i3:** i3bar only shows the old kind of tray icon. Run a bridge
+  such as [snixembed](https://git.sr.ht/~steef/snixembed). KDE shows it as is;
+  GNOME needs the AppIndicator extension.
+- **Start at login on i3:** i3 doesn't start autostart entries by itself. Add
+  `exec --no-startup-id i3-mouse` to your i3 config (Settings › General shows the
+  line). Other desktops use **Open at login**.
+- **A compositor** (picom on i3) makes the ring, hints and grid see-through.
+  Without one they still work, cut to shape.
+- `make rpm` builds a Fedora package, `make UI=0` a version without windows or tray
+  icon (keys and the config file only).
+
 ## Quick start
 
 | Keys | Does |
 |---|---|
-| `⌘M` | mouse mode on or off |
+| `⌘M` / `Super+M` | mouse mode on or off |
 | `h` `j` `k` `l` | move; hold to accelerate |
 | hold `F` / hold `D` | faster / slower |
 | `Space`, `.`, `,` | left, right, middle click |
 | `Enter` | click and go back to typing |
 | `v` | hold the button down to drag |
 | `y` / `n` | scroll up / down |
-| `f` or `⌘⇧M` | hints: type a label to jump |
+| `f`, `⌘⇧M` / `Super+Shift+M` | hints: type a label to jump |
 | `g` | grid: halve the screen with `h j k l` |
 | `?` | every key of the current mode |
 | `Esc` | back to typing |
 
-`⌘` chords still reach the app while a mode is on, so `⌘C` and `⌘Tab` keep
-working, even mid-drag.
+`⌘` and `Super` chords still reach the app and the window manager while a mode is
+on, so `⌘C`, `⌘Tab` and your i3 `$mod` bindings keep working, even mid-drag.
 
 <p align="center">
   <img src="docs/images/cheatsheet-normal-dark.png" width="480" alt="The cheat sheet shown by the ? key">
 </p>
 
+### From an i3 binding
+
+On Linux the running copy also takes commands, so i3 can own the shortcut:
+
+```
+bindsym $mod+m exec --no-startup-id i3-mouse --mode normal
+```
+
+`i3-mouse --mode NAME`, `--show settings|help|cheatsheet`, `--pause`, `--resume`
+and `--quit` all go to the copy that runs.
+
 ## Make it yours
 
-Open **Settings** from the menu bar item (or open i3-mouse again from Spotlight).
+Open **Settings** from the menu bar item or the tray icon, or open i3-mouse again
+from Spotlight or your app launcher.
 
 <p align="center">
   <img src="docs/images/settings-appearance-light.png" width="720" alt="Appearance settings with a live preview">
@@ -123,13 +182,16 @@ The full reference is in [docs/configuration.md](docs/configuration.md).
 
 ### Home-row mods
 
-On a Corne with home-row mods, `J K L` are Shift, Option and Control when held,
-so holding `j` would send Shift. While a mode is on, i3-mouse treats a held
+On a Corne with home-row mods, `J K L` are Shift, Option (Alt) and Control when
+held, so holding `j` would send Shift. While a mode is on, i3-mouse treats a held
 right-hand modifier as the letter under it (`modtap RShift j`), so holding `j`
-still moves down. Check yours in **Settings › Advanced › Key viewer**: holding `J`
-should show *Right ⇧*. Holding NAV and using the arrows always works too.
+still moves down. Check yours in **Settings › Advanced › Key viewer** (or
+`i3-mouse --keys` in a terminal): holding `J` should show *Right Shift*. Holding
+NAV and using the arrows always works too.
 
 ## Troubleshooting
+
+On macOS:
 
 - **The shortcut does nothing.** Check the menu bar item. A `!` means the
   Accessibility permission is off. If it is on but not working, use **Settings ›
@@ -137,23 +199,37 @@ should show *Right ⇧*. Holding NAV and using the arrows always works too.
 - **A padlock in the menu bar.** A password field has turned on Secure Input,
   which hides the keyboard from every app like this one. The menu names the app.
   It ends when the field loses focus.
-- **A game or remote desktop needs every key.** Add it in **Settings › Apps**.
-- **Anything else.** **Settings › Advanced › Copy Diagnostics**, the log at
-  `~/Library/Logs/i3-mouse.log`, or `i3-mouse --doctor` in Terminal.
 
-**Help** in the menu bar item has the long version of all of this.
+On Linux:
+
+- **The shortcut does nothing.** Another program, usually an i3 `bindsym`, already
+  uses it. **Settings › General** says so: record another shortcut, or bind it in
+  i3 as above.
+- **"This is a Wayland session."** Log in to an X11 session such as i3.
+- **No tray icon.** See the tray notes under Install; the shortcut works without it.
+- **A padlock on the tray icon.** A screen locker or password prompt holds the
+  keyboard. i3-mouse leaves its modes when the screen locks, and after five
+  minutes without a key, so a locker can always take the keyboard.
+
+Everywhere:
+
+- **A game or remote desktop needs every key.** Add it in **Settings › Apps**.
+- **Anything else.** **Settings › Advanced › Copy Diagnostics**, `i3-mouse --doctor`
+  in a terminal, or the log: `~/Library/Logs/i3-mouse.log` on macOS,
+  `~/.local/state/i3-mouse/i3-mouse.log` on Linux.
+
+**Help** in the menu bar item or tray icon has the long version of all of this.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md): syntax, every setting and command, examples
-- [Development](docs/development.md): layout, building, signing, testing, releasing
+- [Development](docs/development.md): layout, building, testing, packaging, releasing
 - [Changelog](CHANGELOG.md)
 
 ## Status
 
-macOS is the focus and is finished for daily use. The core is portable C with one
-small backend per OS: an X11 backend for i3 is written but has not run on a real
-X server yet, and Windows is planned.
+macOS and Linux (X11) are both finished for daily use. The core is portable C with
+one backend per OS; Windows is planned.
 
 Ideas borrowed from [warpd](https://github.com/rvaiya/warpd) (normal, hint and grid
 modes), [keynav](https://github.com/jordansissel/keynav) (bisecting the screen) and

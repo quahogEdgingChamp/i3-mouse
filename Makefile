@@ -1,11 +1,14 @@
 # i3-mouse
 #   make            build the program for this OS
 #   make test       engine tests (AddressSanitizer + UBSan)
+#   make UI=0       Linux: without GTK, no tray icon or windows
+#   make install    Linux: into PREFIX (~/.local), with the desktop file and icons
+#   make rpm        Linux: build/i3-mouse-VERSION-1.fcNN.x86_64.rpm (and make dist, a tarball)
 #   make app        macOS: build/i3-mouse.app, signed
 #   make install    macOS: copy the app to /Applications and open it
 #   make dmg        macOS: build/i3-mouse-VERSION.dmg
 #   make release    macOS: the DMG as a release on the git remote (Forgejo/Gitea)
-#   make shots      macOS: render every window into docs/images
+#   make shots      render every window; copy the README images into docs/images (Linux: docs/images/linux)
 
 CC      ?= cc
 CFLAGS  ?= -O2 -g
@@ -22,7 +25,7 @@ ifeq ($(UNAME),Linux)
 CFLAGS  += -D_DEFAULT_SOURCE
 endif
 
-.PHONY: all test clean app install uninstall dmg release shots
+.PHONY: all test clean app install uninstall dmg release shots icons dist rpm
 
 all: build/i3-mouse
 
@@ -38,12 +41,24 @@ build/default_config.o: src/default_config.c build/default_conf.inc
 # SANITIZE= runs the tests without the sanitizer runtimes (Fedora: libasan, libubsan)
 SANITIZE ?= -fsanitize=address,undefined
 
+TESTS := build/test_engine
+
 build/test_engine: tests/test_engine.c $(CORE) src/*.h build/default_conf.inc | build
 	$(CC) $(CFLAGS) $(SANITIZE) tests/test_engine.c src/keys.c src/config.c \
 	      src/engine.c src/default_config.c -lm -o $@
 
-test: build/test_engine
-	./build/test_engine
+ifeq ($(UNAME),Linux)
+ifneq ($(wildcard tests/test_describe.c),)
+TESTS += build/test_describe
+build/test_describe: tests/test_describe.c src/linux/describe.c src/linux/describe.h $(CORE) src/*.h \
+                     build/default_conf.inc | build
+	$(CC) $(CFLAGS) $(SANITIZE) tests/test_describe.c src/linux/describe.c src/keys.c src/config.c \
+	      src/default_config.c -lm -o $@
+endif
+endif
+
+test: $(TESTS)
+	@for t in $(TESTS); do ./$$t || exit 1; done
 
 clean:
 	rm -rf build
@@ -141,17 +156,136 @@ shots: build/i3-mouse build/AppIcon.icns
 
 else ifeq ($(UNAME),Linux)
 # ---------------------------------------------------------------- Linux (X11)
-X11_PKGS := x11 xtst xrandr xrender xft xext xi
-PLATFORM_LIBS := $(shell pkg-config --libs $(X11_PKGS)) -lm
-PLATFORM_CFLAGS := $(CFLAGS) -D_GNU_SOURCE $(shell pkg-config --cflags $(X11_PKGS))
+# UI=1: the GTK 4 / libadwaita app with a tray icon and windows (src/linux/ui).
+# UI=0: the same backend without GTK (src/linux/ui_headless.c).
+UI        ?= 1
+LINUX_PKGS := x11 xtst xi xrandr xext xfixes xrender xcb xcb-screensaver cairo cairo-xlib pangocairo gio-2.0 \
+              gio-unix-2.0
+ifeq ($(UI),1)
+LINUX_PKGS += gtk4 libadwaita-1
+endif
+# -isystem: warnings in the libraries' own headers are not ours to fix
+LINUX_CFLAGS := -D_GNU_SOURCE $(patsubst -I%,-isystem %,$(shell pkg-config --cflags $(LINUX_PKGS) 2>/dev/null))
+LINUX_LIBS   := -Wl,--as-needed $(shell pkg-config --libs $(LINUX_PKGS) 2>/dev/null) -lm
 
-build/i3-mouse: src/main.c $(CORE) src/x11/x11.c src/*.h build/default_config.o | build
-	$(CC) $(CFLAGS) -c src/keys.c -o build/keys.o
-	$(CC) $(CFLAGS) -c src/config.c -o build/config.o
-	$(CC) $(CFLAGS) -c src/engine.c -o build/engine.o
-	$(CC) $(CFLAGS) -c src/main.c -o build/main.o
-	$(CC) $(CFLAGS) -c src/selftest.c -o build/selftest.o
-	$(CC) $(PLATFORM_CFLAGS) -c src/x11/x11.c -o build/platform.o
-	$(CC) build/keys.o build/config.o build/engine.o build/main.o build/selftest.o build/default_config.o \
-	      build/platform.o $(PLATFORM_LIBS) -o $@
+LINUX_SRC := $(filter-out src/linux/ui_headless.c,$(wildcard src/linux/*.c))
+ifeq ($(UI),1)
+LINUX_SRC += $(wildcard src/linux/ui/*.c)
+else
+LINUX_SRC += src/linux/ui_headless.c
+endif
+OBJDIR := build/obj$(if $(filter 1,$(UI)),,-headless)
+OBJS   := $(patsubst src/%.c,$(OBJDIR)/%.o,$(CORE) src/main.c $(LINUX_SRC)) $(OBJDIR)/default_config.o
+HDRS   := $(wildcard src/*.h src/linux/*.h src/linux/ui/*.h)
+
+# icons, CSS and other files the UI loads from a GResource, when it has them
+GRESOURCE := $(if $(filter 1,$(UI)),$(wildcard src/linux/ui/resources/i3-mouse.gresource.xml))
+ifneq ($(GRESOURCE),)
+OBJS += $(OBJDIR)/resources.o
+$(OBJDIR)/resources.c: $(GRESOURCE) $(shell glib-compile-resources --generate-dependencies \
+                         --sourcedir=src/linux/ui/resources $(GRESOURCE)) | build
+	@mkdir -p $(dir $@)
+	glib-compile-resources --sourcedir=src/linux/ui/resources --generate-source --target=$@ $<
+$(OBJDIR)/resources.o: $(OBJDIR)/resources.c
+	$(CC) $(CFLAGS) $(LINUX_CFLAGS) -Wno-overlength-strings -c $< -o $@
+endif
+
+# names what is missing instead of failing deep in the compiler
+.PHONY: deps
+deps:
+	@pkg-config --exists $(LINUX_PKGS) || { \
+	    echo "Missing development files for: $$(pkg-config --short-errors --print-errors --exists $(LINUX_PKGS) 2>&1 | \
+	          grep -o "'[^']*'" | tr -d "'" | sort -u | tr '\n' ' ')"; \
+	    echo "  Fedora:        sudo dnf install gtk4-devel libadwaita-devel libX11-devel libXtst-devel libXi-devel \\"; \
+	    echo "                     libXrandr-devel libXext-devel libXfixes-devel libXrender-devel libxcb-devel \\"; \
+	    echo "                     cairo-devel pango-devel"; \
+	    echo "  Debian/Ubuntu: sudo apt install libgtk-4-dev libadwaita-1-dev libx11-dev libxtst-dev libxi-dev \\"; \
+	    echo "                     libxrandr-dev libxext-dev libxfixes-dev libxrender-dev libxcb1-dev \\"; \
+	    echo "                     libxcb-screensaver0-dev libcairo2-dev libpango1.0-dev"; \
+	    echo "  Or build without the windows and tray icon: make UI=0"; exit 1; }
+
+$(OBJDIR)/%.o: src/%.c $(HDRS) build/default_conf.inc | build deps
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(LINUX_CFLAGS) -c $< -o $@
+
+# UI=0 and UI=1 link the same file: relink whenever the choice changes
+build/ui-$(UI).stamp: | build
+	rm -f build/ui-*.stamp
+	touch $@
+
+build/i3-mouse: $(OBJS) build/ui-$(UI).stamp
+	$(CC) $(LDFLAGS) $(OBJS) $(LINUX_LIBS) -o $@
+
+# ---- icons, from the same drawing the app uses
+DRAW_PKGS := cairo pangocairo
+build/make-icons: packaging/linux/make-icons.c src/linux/draw.c src/linux/describe.c $(CORE) $(HDRS) \
+                  build/default_conf.inc | build
+	$(CC) $(CFLAGS) -D_GNU_SOURCE $(patsubst -I%,-isystem %,$(shell pkg-config --cflags $(DRAW_PKGS))) \
+	      packaging/linux/make-icons.c src/linux/draw.c src/linux/describe.c src/keys.c src/config.c \
+	      src/default_config.c $(shell pkg-config --libs $(DRAW_PKGS)) -lm -o $@
+
+build/icons/.done: build/make-icons
+	rm -rf build/icons
+	./build/make-icons build/icons
+	touch $@
+
+icons: build/icons/.done
+
+# ---- install: PREFIX=~/.local by default (no root needed); PREFIX=/usr for packages
+BINDIR  := $(PREFIX)/bin
+DATADIR := $(PREFIX)/share
+DEST    := $(DESTDIR)
+
+install: build/i3-mouse build/icons/.done
+	install -Dm755 build/i3-mouse "$(DEST)$(BINDIR)/i3-mouse"
+	@# an absolute Exec works whether or not BINDIR is on PATH
+	sed 's|^Exec=i3-mouse|Exec=$(BINDIR)/i3-mouse|' packaging/linux/local.i3mouse.desktop > build/local.i3mouse.desktop
+	install -Dm644 build/local.i3mouse.desktop "$(DEST)$(DATADIR)/applications/local.i3mouse.desktop"
+	install -Dm644 packaging/linux/local.i3mouse.metainfo.xml "$(DEST)$(DATADIR)/metainfo/local.i3mouse.metainfo.xml"
+	cd build/icons && find hicolor -type f -name 'local.i3mouse*' \
+	    -exec install -Dm644 {} "$(DEST)$(DATADIR)/icons/{}" \;
+ifeq ($(DESTDIR),)
+	-gtk-update-icon-cache -qtf "$(DATADIR)/icons/hicolor" 2>/dev/null
+	-update-desktop-database -q "$(DATADIR)/applications" 2>/dev/null
+	@# a copy that runs is the old build: start the new one in its place
+	@if "$(BINDIR)/i3-mouse" --quit 2>/dev/null; then sleep 0.5; setsid -f "$(BINDIR)/i3-mouse" >/dev/null 2>&1; \
+	    echo "Restarted i3-mouse."; fi
+	@echo "Installed $(BINDIR)/i3-mouse. Open i3-mouse from your app launcher, or run i3-mouse."
+endif
+
+uninstall:
+	-"$(BINDIR)/i3-mouse" --quit 2>/dev/null
+	rm -f "$(DEST)$(BINDIR)/i3-mouse" "$(DEST)$(DATADIR)/applications/local.i3mouse.desktop" \
+	      "$(DEST)$(DATADIR)/metainfo/local.i3mouse.metainfo.xml"
+	find "$(DEST)$(DATADIR)/icons/hicolor" -name 'local.i3mouse*' -delete 2>/dev/null; true
+ifeq ($(DESTDIR),)
+	@# the login entry belongs to this user's install; the config stays
+	rm -f "$${XDG_CONFIG_HOME:-$(HOME)/.config}/autostart/local.i3mouse.desktop"
+	-gtk-update-icon-cache -qtf "$(DATADIR)/icons/hicolor" 2>/dev/null
+	-update-desktop-database -q "$(DATADIR)/applications" 2>/dev/null
+endif
+
+# ---- every window as PNG, light and dark, rendered in a private X server
+# (scripts/x11-sandbox.sh), and the README's pictures copied from them
+shots: build/i3-mouse
+	rm -rf build/shots
+	scripts/x11-sandbox.sh -d :89 -- ./build/i3-mouse --render-ui build/shots
+	mkdir -p docs/images/linux
+	cp build/shots/settings-general-dark.png build/shots/settings-appearance-light.png \
+	   build/shots/help-light.png build/shots/welcome-light.png build/shots/cheatsheet-normal-dark.png \
+	   docs/images/linux/
+
+# ---- release files: a source tarball and a Fedora RPM
+dist: | build
+	git archive --format=tar.gz --prefix=i3-mouse-$(VERSION)/ -o build/i3-mouse-$(VERSION).tar.gz HEAD
+	@echo "build/i3-mouse-$(VERSION).tar.gz"
+
+rpm: dist
+	rm -rf build/rpm
+	mkdir -p build/rpm/SOURCES build/rpm/SPECS
+	cp build/i3-mouse-$(VERSION).tar.gz build/rpm/SOURCES/
+	sed 's/@VERSION@/$(VERSION)/g' packaging/linux/i3-mouse.spec.in > build/rpm/SPECS/i3-mouse.spec
+	rpmbuild -bb --define "_topdir $(CURDIR)/build/rpm" build/rpm/SPECS/i3-mouse.spec
+	cp build/rpm/RPMS/*/i3-mouse-$(VERSION)-*.rpm build/
+	@ls build/i3-mouse-$(VERSION)-*.rpm
 endif

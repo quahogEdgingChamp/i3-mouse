@@ -139,7 +139,7 @@ the cursor.
 | `hint_then` | `normal` | the mode after choosing a hint |
 | `hint_click` | `no` | also click where the hint lands |
 | `idle_timeout` | `0` | leave a mode after this many seconds without a key; `0` never |
-| `exclude_app ID` | none | while this app is in front, i3-mouse stays out of the way (macOS bundle id; one line per app) |
+| `exclude_app ID` | none | while this app is in front, i3-mouse stays out of the way (bundle id on macOS, window class on Linux, as `xprop WM_CLASS` shows it; one line per app) |
 | `indicator_size` | `22` | diameter of the ring around the cursor |
 | `color ELEMENT #rrggbb[aa]` | | `indicator`, `indicator_drag`, `hint_bg`, `hint_fg`, `hint_typed`, `grid` |
 
@@ -185,6 +185,8 @@ mode "wheel" {
 Leave i3-mouse out of a game and a remote desktop:
 
 ```
-exclude_app com.valvesoftware.steam
+exclude_app com.valvesoftware.steam      # macOS
 exclude_app com.microsoft.rdc.macos
+exclude_app steam                        # Linux
+exclude_app org.remmina.Remmina
 ```

@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=i3-mouse
+GenericName=Keyboard Pointer
+Comment=Move the pointer, click, scroll and drag without leaving the keyboard
+Exec=i3-mouse
+Icon=local.i3mouse
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=mouse;pointer;cursor;keyboard;vim;hjkl;hints;i3;
+StartupNotify=false
+SingleMainWindow=true
+Actions=settings;help;
+
+[Desktop Action settings]
+Name=Settings
+Exec=i3-mouse --show settings
+
+[Desktop Action help]
+Name=Help
+Exec=i3-mouse --show help

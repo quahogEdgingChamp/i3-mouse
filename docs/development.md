@@ -12,23 +12,37 @@ src/macos/macos.m   macOS backend: event tap, synthetic mouse events, overlay wi
                     permission and Secure Input watching, sleep/wake handling
 src/macos/app.h     what the backend offers the Swift UI, and what the UI implements
 src/macos/ui/       Swift: menu bar item, Settings, Help, Welcome, cheat sheet, model
-src/x11/x11.c       X11 backend (compile-checked, not yet run)
-tests/              engine and config tests against a fake platform
+src/linux/          Linux backend and app (X11):
+  app.h             what the backend offers the UI, and what the UI implements
+  x11.c             the X connection on the GLib main loop, pointer, log, problems
+  keyboard.c        grabs, conflicts, pause, excluded apps, key capture, idle limit
+  overlay.c         ring, hints, grid and cheat sheet windows
+  session.c         sleep, lock screen, screen savers and lockers
+  doctor.c          i3-mouse --doctor
+  describe.c        keys and bindings in words ("Super+Shift+M", "Move left")
+  draw.c            every drawing, with cairo: shared by the overlay and Settings
+  ui_headless.c     the app without GTK (make UI=0)
+  ui/               GTK 4 + libadwaita: app, tray icon, model, config store,
+                    widgets, Settings, Help, Welcome, --render-ui
+tests/              engine, config and naming tests; draw_shots.c renders every
+                    drawing to PNG; ui_fake_backend.c runs the Linux UI without X11
 packaging/macos/    Info.plist, the icon renderer
-scripts/            signing identity, release upload
+packaging/linux/    desktop file, AppStream metadata, icon renderer, RPM spec
+scripts/            signing identity, release upload, x11-sandbox.sh
 ```
 
 The engine never calls the OS. A backend reads keys, passes them to
 `input_key`, ticks the engine about 120 times a second while a mode is on, and
 does what the engine asks: move the pointer, press buttons, scroll, draw the
-overlay. Adding an OS means writing one file against `platform.h`.
+overlay. Adding an OS means writing a backend against `platform.h`.
 
-On macOS the Swift UI sits on top of the backend. It changes settings only by
-editing the config file (`config_edit` keeps comments and alignment), checking
-the result parses, writing it, and asking the engine to reload. The file stays
-the single source of truth.
+On both systems the user interface sits on top of the backend (Swift on macOS,
+C with GTK 4 and libadwaita on Linux, mirroring each other file by file). It
+changes settings only by editing the config file (`config_edit` keeps comments
+and alignment), checking the result parses, writing it, and asking the engine to
+reload. The file stays the single source of truth.
 
-## Building
+## Building on macOS
 
 Needs the Xcode Command Line Tools (`xcode-select --install`), not Xcode.
 
@@ -52,7 +66,7 @@ Two things about the toolchain:
   `iconutil`. Its body follows Apple's 824/1024 grid, so macOS 26 and later show
   it without the grey frame they give non-conforming icons.
 
-## Signing and the Accessibility permission
+## Signing and the Accessibility permission (macOS)
 
 macOS ties the Accessibility permission to the app's code signature. An ad hoc
 signature changes with every build, so each rebuild would lose the permission.
@@ -69,9 +83,9 @@ codesign -d -r- build/i3-mouse.app
 `make app SIGN=-` signs ad hoc instead. Deleting that keychain means the next
 build gets a new certificate, and the permission has to be granted once more.
 
-## Testing
+## Testing on macOS
 
-- `make test` runs the engine and config tests (about 160 checks).
+- `make test` runs the engine and config tests (about 170 checks).
 - `i3-mouse --selftest` drives the real pointer through every mode on this Mac
   and checks where it lands (needs the permission; run it through the app with
   `open -W /Applications/i3-mouse.app --args --selftest`).
@@ -80,17 +94,68 @@ build gets a new certificate, and the permission has to be granted once more.
 - `i3-mouse --doctor` prints the permission, Secure Input, config and display
   state.
 
+## Building on Linux
+
+Needs gcc, make, xxd, and the development files of GTK 4, libadwaita, X11 (Xlib,
+XTest, XInput, RandR, Xext, XFixes, XRender), XCB with its screensaver part,
+cairo and pango; `make` names whatever is missing, with the Fedora and Debian
+package names. The README lists them.
+
+```sh
+make            # build/i3-mouse, with the tray icon and windows
+make UI=0       # the same without GTK: keys, overlay and config file only
+make test       # engine and naming tests, with AddressSanitizer and UBSan
+                # (SANITIZE= without the sanitizer runtimes)
+make install    # into PREFIX (~/.local), with the desktop file, metadata and icons
+make uninstall  # also removes the login entry; the config stays
+make shots      # render every window in the sandbox into build/shots; README images to docs/images/linux
+make dist       # build/i3-mouse-VERSION.tar.gz
+make rpm        # a Fedora RPM from that tarball
+```
+
+GTK's own headers are included as system headers (`-isystem`), so the build stays
+warning-free under `-Wpedantic`.
+
+## Testing on Linux without touching your desktop
+
+i3-mouse grabs the keyboard, moves the pointer and adds a tray icon, so test it in
+a private desktop:
+
+```sh
+scripts/x11-sandbox.sh -d :91 -c -t -- ./build/i3-mouse --selftest
+```
+
+The script starts Xvfb with i3 and its bar (`-c` adds picom, `-t` snixembed for a
+tray) on a D-Bus session of its own that starts no desktop services, with private
+XDG config, state, data, cache and runtime folders, then runs the command and
+removes it all, however it ends. Take screenshots inside with
+`import -window root shot.png`. It refuses a display number already in use.
+
+- `--selftest` drives the pointer through every mode and checks where it lands.
+- `--render-ui DIR` draws every window, light and dark, into PNG files.
+- `tests/ui_fake_backend.c` runs the GTK interface on a stand-in backend whose
+  state (a problem, a busy keyboard, a taken shortcut, fake keys) can be changed
+  while it runs; its header says how to build and drive it.
+- `tests/draw_shots.c` renders every drawing (ring, hints, grid, cheat sheet,
+  icon, tray glyphs) to PNG files.
+- `--doctor` prints what the backend sees, also while another copy runs.
+
 ## Releasing
 
 1. Bump `I3M_VERSION` in `src/version.h` and add a section to `CHANGELOG.md`.
 2. `make release` builds the DMG, tags `vVERSION`, and uploads the DMG as a
    release on the `origin` remote (Forgejo or Gitea API), with the changelog
    section as notes. Credentials come from git's credential helper.
+3. On Linux, `make dist` and `make rpm` build the source tarball and the Fedora
+   package for the same version; `scripts/release.sh` uploads only the DMG, so
+   attach those to the release by hand.
 
 ## Robustness notes
 
 These come from bugs other keyboard-driven pointer tools have hit; see
 `research-notes.md` for sources.
+
+On macOS:
 
 - An active event tap left behind after the Accessibility permission is revoked
   can stall all input. The backend listens for `com.apple.tcc.access.changed`,
@@ -102,3 +167,22 @@ These come from bugs other keyboard-driven pointer tools have hit; see
   again 3 s later) and after unlocking; modes end before sleep and lock.
 - Secure Event Input hides every key from the tap. It is polled once a second;
   the menu bar shows a padlock and names the app that holds it.
+
+On Linux:
+
+- A keyboard grab held while a screen locker starts keeps the locker from
+  locking (i3lock gives up and leaves the screen unlocked). Modes end and the
+  grab goes when logind locks or suspends, when a ScreenSaver service or the X
+  server's own screen saver starts, when another program maps a full-screen
+  window, and after five minutes without a key.
+- Key capture (the shortcut recorder, the key viewer) is suspended while the
+  screen is locked and never falls back to watching keys when another program
+  holds the keyboard, so it can't see a password.
+- A chord another client already grabs (usually an i3 `bindsym`) is reported in
+  Settings, Welcome, the tray menu and `--doctor`, with the i3 binding as the
+  way out.
+- The X error handler chains to GDK's, so conflicts are seen whichever was
+  installed first; a lost X server ends i3-mouse quietly (status 0).
+- snixembed crashes inside libdbusmenu when a tray menu changes just as its app
+  leaves the bus: on quit the tray icon is retired before modes end, and it stays
+  up at least a second after it appears.

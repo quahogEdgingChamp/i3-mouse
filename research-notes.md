@@ -72,3 +72,89 @@ macOS 27.2.1, Command Line Tools only (Apple clang 21, Swift 6.4.2, SDK 27.2).
 - For testing: `NSStatusItem` is not exposed as `AXExtrasMenuBar` on macOS 27 even
   though it shows. SwiftUI rows built with `onTapGesture` ignore `AXPress` (use a
   Button); switch values read through AX can lag behind the real state.
+
+# Linux (X11)
+
+Checked 2026-12-04 on Fedora 44: X.Org with i3 4.25.1 and picom, gcc 16.2,
+glib 2.88.4, gtk4 4.22.5, libadwaita 1.9.4, cairo 1.18.6, pango 1.57.1.
+
+## Toolchain (local tests)
+- glibc hides `strtok_r` and `M_SQRT1_2` under `-std=c11`; build with `-D_DEFAULT_SOURCE`.
+- GTK headers warn under `-Wpedantic` (gtkaccessiblehypertext.h, extra `;`): include
+  them with `-isystem`.
+- Fedora's gtk4 requires adwaita-icon-theme, so standard symbolic icon names are there.
+- A test X server: Xvfb + i3 + i3bar (+ picom, + snixembed) on `dbus-run-session`.
+  Unset `I3SOCK` first, or the nested i3 tries the real i3's socket and refuses to start.
+
+## libadwaita
+- Sidebar settings window: AdwApplicationWindow + AdwNavigationSplitView, panes as
+  AdwPreferencesPage, AdwToolbarView bottom bar for Restore Defaults. AdwPreferencesWindow
+  is deprecated (1.6); AdwPreferencesDialog has no fixed sidebar. AdwSidebar is new in
+  1.9 and thinly documented; GtkListBox `.navigation-sidebar` is the safe choice.
+  libadwaita NEWS (fetched 2026-12-04).
+- Accent: CSS `:root { --accent-bg-color; --accent-fg-color; --accent-color }` (1.6+).
+- Dark mode comes from the settings portal (this machine: `color-scheme` 1, prefer
+  dark). No portal, no GSettings schema: light. A set `GTK_THEME` disables
+  libadwaita's styling altogether (adw-style-manager.c).
+- `gtk-application-prefer-dark-theme=true` in settings.ini makes libadwaita warn at
+  start ("unsupported"); clear the GtkSettings property before it initialises.
+- The GDK X11 backend is deprecated since GTK 4.17.4 (GTK blog 2025-02) but works,
+  with no runtime warning.
+- i3 floats a window with min == max size only if the hints are there when it first
+  maps, and GTK sets them after mapping: set WM_NORMAL_HINTS on the X window before
+  it maps (verified in the Xvfb + i3 sandbox, 2026-12-04).
+- GTK resets LC_NUMERIC from the environment at init; the config parser uses strtod,
+  so set LC_NUMERIC back to "C" after gtk_init (verified).
+- GTK installs its own process-wide X error handler when it opens its display:
+  chain ours to the previous one (XSetErrorHandler returns it) and forward errors of
+  other connections, or BadAccess from XGrabKey goes unseen (verified).
+- A keyboard grab by our own Xlib connection makes GDK see the window lose focus:
+  a shortcut recorder must not stop on focus-out while it holds the grab (verified).
+
+## Tray
+- i3bar speaks only XEmbed; snixembed bridges StatusNotifierItem into it. Left click
+  calls Activate, right click asks for the DBusMenu (snixembed README, sr.ht).
+- libayatana-appindicator-glib (2.0.x) exports menus as org.gtk.Menus, not DBusMenu,
+  so snixembed can't show them; it is not in Fedora 44. Hand-roll SNI + DBusMenu with
+  GDBus instead.
+- snixembed ignores AttentionIconName: show states by changing IconName/IconPixmap.
+- The GNOME AppIndicator extension recolours IconName "*-symbolic" (with
+  IconThemePath) and shows IconPixmap as is (appIndicator.js). Unverified for KDE.
+- snixembed (libdbusmenu-gtk3) segfaults in root_changed when a menu's
+  LayoutUpdated arrives just as the item leaves the bus: quitting during a mode
+  crashed it 2/2, toggling the item off within ~20 ms of on 4/5. Retire the tray
+  before the state changes on quit, and keep the item up ≥ 1 s (verified 2026-12-04).
+- snixembed ignores Status "Passive" (hide the item by closing its own D-Bus
+  connection), never calls SecondaryActivate (middle click), and logs Gtk-CRITICAL
+  for the dbusmenu "shortcut" property (no accel group): don't send it (verified).
+- Trays recolour a symbolic icon by setting every shape's fill: draw glyphs as
+  filled shapes, not strokes (a stroked ring became a disc; verified). Icon themes
+  such as Breeze ship coloured art under the standard -symbolic names: ship own
+  names for icons that must take the accent colour (verified).
+
+## X11 input
+- A keyboard grab left on when a screen locker starts locks the user out (warpd #194);
+  i3lock gives up after its retries and leaves the screen unlocked. Leave modes and
+  drop the grab on logind PrepareForSleep/Lock, ScreenSaver ActiveChanged, and when
+  another client maps a full-screen override-redirect window.
+- A chord i3 already binds makes XGrabKey fail with BadAccess (warpd #75); X can't say
+  who holds a grab, so name the chord and suggest an i3 binding.
+- XI2 device grabs: XIUngrabDevice on a disabled device (after a VT switch) crashes the
+  X server (libXi issue #11). Use core grabs.
+- XI2 raw key events arrive whatever grabs exist (XI 2.1+ spec), except with
+  GrabModeSync grabs (xserver #876). Re-read held keys with XQueryKeymap as well.
+- Without a compositor ARGB windows are opaque; cut them with a ShapeBounding mask
+  (warpd does). Give overlays an empty input shape (keynav #79) and re-raise on every
+  draw (warpd #134).
+- Wayland: XTest from Xwayland reaches only X11 windows, unless the compositor routes
+  it through libei with a portal prompt (KWin MR 5619): call Wayland unsupported.
+- i3 maps a full-screen InputOnly override-redirect window while a border is
+  dragged: ignore InputOnly windows when looking for screen lockers (verified).
+- slock and xscreensaver grab before they map: only logind Lock, the X screen saver
+  (MIT-SCREEN-SAVER, via xcb-screensaver, as xss-lock uses) or an idle limit can
+  release the keyboard in time (verified with a slock-like test program).
+- XI2 raw key events reach a client even while a screen locker holds the keyboard:
+  a key viewer must stop listening while the screen is locked (verified).
+- dbus-run-session reads the system's service files, so a test bus can start real
+  desktop services (portals, ksecretd) with the real DISPLAY: give it a config with
+  no service folders (verified).
