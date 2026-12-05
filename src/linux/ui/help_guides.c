@@ -153,7 +153,8 @@ static void settings_section(GtkWidget *page)
         {"hint_font_size", "Size of the label text. Default 13."},
         {"hint_then", "The mode after you pick a hint. Default normal."},
         {"hint_click", "<tt>yes</tt> also clicks where the hint lands. Default no."},
-        {"idle_timeout", "Leave a mode after this many seconds without a key. 0 means never."},
+        {"idle_timeout", "Leave a mode after this many seconds without a key. 0 turns it off, but after five "
+                         "minutes without a key a mode always ends, so that a screen locker can take the keyboard."},
         {"exclude_app", "A <tt>WM_CLASS</tt> class or instance of a window that keeps all its keys while in front, "
                         "case ignored. Find it with <tt>xprop WM_CLASS</tt> and a click on the window. Add one line "
                         "per app."},
@@ -234,7 +235,9 @@ static void open_log(GtkButton *b, gpointer data) { (void)data; model_open_log(G
 static char *log_text(void)
 {
     const char *log = app_log_path();
-    g_autofree char *path = tidy_path(log[0] ? log : "~/.local/state/i3-mouse/i3-mouse.log");
+    /* where the backend writes it when not started from a terminal */
+    g_autofree char *usual = g_build_filename(g_get_user_state_dir(), "i3-mouse", "i3-mouse.log", NULL);
+    g_autofree char *path = tidy_path(log[0] ? log : usual);
     return g_strdup_printf("If you ask for help, include a report. Copy it from Settings › Advanced › Copy Diagnostics, "
                            "or with the button below. The log is at <tt>%s</tt>"
                            "%s. In a terminal, <tt>i3-mouse --doctor</tt> checks the setup and prints what it finds.",

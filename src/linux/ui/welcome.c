@@ -3,7 +3,6 @@
  * the footer has Open at login, Show Help and Done. The C twin of Welcome.swift. */
 #include <string.h>
 
-#include "../describe.h"
 #include "welcome_checks.h"
 
 typedef struct {
@@ -45,11 +44,11 @@ static char *move_text(void)
     GString *s = g_string_new("move it");
     const char *sep = "; hold ";
     if (v->fast_modifier) {
-        g_string_append_printf(s, "%s%s for faster", sep, describe_modifier(v->fast_modifier));
+        g_string_append_printf(s, "%s%s for faster", sep, model_modifier_name(v->fast_modifier));
         sep = ", ";
     }
     if (v->slow_modifier) g_string_append_printf(s, "%s%s for slower", !strcmp(sep, ", ") ? ", " : sep,
-                                                describe_modifier(v->slow_modifier));
+                                                model_modifier_name(v->slow_modifier));
     return g_string_free(s, FALSE);
 }
 
@@ -130,6 +129,18 @@ static GtkWidget *footer_new(welcome *w)
 
 /* ---------------------------------------------------------------- the window */
 
+/* The most the cards may take before they scroll: most of the screen, which
+ * leaves room for the header bar, the exec note and the footer. */
+static int max_content_height(void)
+{
+    GdkDisplay *d = gdk_display_get_default();
+    GListModel *monitors = d ? gdk_display_get_monitors(d) : NULL;
+    g_autoptr(GdkMonitor) m = monitors && g_list_model_get_n_items(monitors) ? g_list_model_get_item(monitors, 0) : NULL;
+    GdkRectangle r = {.height = 1000};
+    if (m) gdk_monitor_get_geometry(m, &r);
+    return r.height * 3 / 4;
+}
+
 static GtkWidget *header_new(void)
 {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -153,11 +164,14 @@ GtkWindow *welcome_window_new(GtkApplication *app)
     GtkWindow *window = GTK_WINDOW(adw_application_window_new(app));
     g_object_set_data_full(G_OBJECT(window), "i3m-welcome", w, g_free);
     gtk_window_set_title(window, "Welcome to i3-mouse");
-    gtk_window_set_default_size(window, 560, 752);
+    /* the height the cards need in the state they open in (no compositor and
+     * no tray add lines, so does a taken shortcut); ui_set_fixed_size measures it */
+    gtk_window_set_default_size(window, 560, -1);
 
     GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_start(content, 28);
     gtk_widget_set_margin_end(content, 28);
+    gtk_widget_set_margin_bottom(content, 2);   /* the card's shadow */
     gtk_box_append(GTK_BOX(content), header_new());
     gtk_box_append(GTK_BOX(content), card_new(1, "Check your desktop", welcome_checks_new(window)));
     w->try_it = try_new();
@@ -167,9 +181,11 @@ GtkWindow *welcome_window_new(GtkApplication *app)
     gtk_widget_set_margin_end(w->exec_note, 28);
     gtk_widget_set_margin_top(w->exec_note, 8);
 
-    /* a taken shortcut adds lines to the first card: scroll rather than grow the window */
+    /* lines added later (a shortcut taken meanwhile) scroll rather than grow the window */
     GtkWidget *scroller = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroller), TRUE);
+    gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroller), max_content_height());
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), content);
     gtk_widget_set_vexpand(scroller, TRUE);
 
