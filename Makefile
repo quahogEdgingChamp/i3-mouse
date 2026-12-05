@@ -159,7 +159,8 @@ else ifeq ($(UNAME),Linux)
 # UI=1: the GTK 4 / libadwaita app with a tray icon and windows (src/linux/ui).
 # UI=0: the same backend without GTK (src/linux/ui_headless.c).
 UI        ?= 1
-LINUX_PKGS := x11 xtst xi xrandr xext xfixes xrender cairo cairo-xlib pangocairo gio-2.0 gio-unix-2.0
+LINUX_PKGS := x11 xtst xi xrandr xext xfixes xrender xcb xcb-screensaver cairo cairo-xlib pangocairo gio-2.0 \
+              gio-unix-2.0
 ifeq ($(UI),1)
 LINUX_PKGS += gtk4 libadwaita-1
 endif
@@ -196,16 +197,23 @@ deps:
 	    echo "Missing development files for: $$(pkg-config --short-errors --print-errors --exists $(LINUX_PKGS) 2>&1 | \
 	          grep -o "'[^']*'" | tr -d "'" | sort -u | tr '\n' ' ')"; \
 	    echo "  Fedora:        sudo dnf install gtk4-devel libadwaita-devel libX11-devel libXtst-devel libXi-devel \\"; \
-	    echo "                     libXrandr-devel libXext-devel libXfixes-devel libXrender-devel cairo-devel pango-devel"; \
+	    echo "                     libXrandr-devel libXext-devel libXfixes-devel libXrender-devel libxcb-devel \\"; \
+	    echo "                     cairo-devel pango-devel"; \
 	    echo "  Debian/Ubuntu: sudo apt install libgtk-4-dev libadwaita-1-dev libx11-dev libxtst-dev libxi-dev \\"; \
-	    echo "                     libxrandr-dev libxext-dev libxfixes-dev libxrender-dev libcairo2-dev libpango1.0-dev"; \
+	    echo "                     libxrandr-dev libxext-dev libxfixes-dev libxrender-dev libxcb1-dev \\"; \
+	    echo "                     libxcb-screensaver0-dev libcairo2-dev libpango1.0-dev"; \
 	    echo "  Or build without the windows and tray icon: make UI=0"; exit 1; }
 
 $(OBJDIR)/%.o: src/%.c $(HDRS) build/default_conf.inc | build deps
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(LINUX_CFLAGS) -c $< -o $@
 
-build/i3-mouse: $(OBJS)
+# UI=0 and UI=1 link the same file: relink whenever the choice changes
+build/ui-$(UI).stamp: | build
+	rm -f build/ui-*.stamp
+	touch $@
+
+build/i3-mouse: $(OBJS) build/ui-$(UI).stamp
 	$(CC) $(LDFLAGS) $(OBJS) $(LINUX_LIBS) -o $@
 
 # ---- icons, from the same drawing the app uses
