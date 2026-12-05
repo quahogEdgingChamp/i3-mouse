@@ -79,6 +79,9 @@ bool ui_claim(void)
     return true;
 }
 
+/* nothing to show without windows; the copy simply starts */
+void ui_show_on_start(const char *what) { (void)what; }
+
 void ui_start(void) {}
 
 int ui_run(void)

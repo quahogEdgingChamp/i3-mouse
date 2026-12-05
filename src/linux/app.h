@@ -42,6 +42,11 @@ void ui_event(int event);
  * none) in the copy that runs. Returns 0 when done, 1 when no copy runs. */
 int  ui_remote(const char *action, const char *arg);
 
+/* i3-mouse --show WHAT when no copy runs yet (the desktop file's Settings and
+ * Help actions): this copy starts as usual and then shows WHAT, as the "show"
+ * action does. Called before ui_claim. */
+void ui_show_on_start(const char *what);
+
 /* i3-mouse --render-ui DIR: every window, light and dark, as PNG files. Needs a
  * display (Xvfb will do) but not the backend. Returns the exit status. */
 int  ui_render(const char *dir);
