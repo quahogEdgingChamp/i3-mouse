@@ -42,9 +42,11 @@ GtkWidget *widget_switch_row_new(const char *title, const char *subtitle, model_
  * model_show_tray / model_set_show_tray, model_open_at_login / model_set_open_at_login. */
 GtkWidget *widget_switch_row_new_custom(const char *title, const char *subtitle, bool (*get)(void),
                                         void (*set)(bool));
-/* A modifier setting as an AdwComboRow of None, Shift, Ctrl, Alt and Super. */
+/* A modifier setting as an AdwComboRow of None, Shift, Ctrl, Alt and Super (others: "Set in config file"). */
 GtkWidget *widget_modifier_row_new(const char *title, const char *subtitle, model_setting setting);
-/* An AdwComboRow of fixed labels on a getter and a setter of the chosen index. */
+/* An AdwComboRow of fixed labels on a getter and a setter of the chosen index;
+ * when the getter returns -1 (a value none of the labels stands for) the row
+ * shows one more choice, "Set in config file", and picking a real one writes it. */
 GtkWidget *widget_combo_row_new(const char *title, const char *subtitle, const char *const *labels, int n,
                                 int (*get)(gpointer data), void (*set)(int index, gpointer data), gpointer data);
 
@@ -56,7 +58,7 @@ typedef void (*widget_sidebar_fn)(const char *id, gpointer data);
 GtkWidget  *widget_sidebar_new(widget_sidebar_fn on_select, gpointer data);
 /* Adds a row: a symbolic icon (e.g. "emblem-system-symbolic") and a title, known by `id`. */
 void        widget_sidebar_add(GtkWidget *sidebar, const char *id, const char *icon_name, const char *title);
-/* Selects the row with `id` and calls on_select. */
+/* Selects the row with `id` and calls on_select, also when it was selected already. */
 void        widget_sidebar_select(GtkWidget *sidebar, const char *id);
 /* The id of the selected row, or NULL. */
 const char *widget_sidebar_selected(GtkWidget *sidebar);
