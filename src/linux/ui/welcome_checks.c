@@ -31,6 +31,11 @@ static bool recording(const checks *c)
 static void recorded(keyid key, unsigned mods, gpointer data)
 {
     checks *c = data;
+    /* the file may have changed while the keys were awaited */
+    if (!model_can_edit_shortcut("$toggle")) {
+        model_changed();
+        return;
+    }
     const char *problem = model_shortcut_problem("normal", key, mods);
     snprintf(c->problem, sizeof c->problem, "%s", problem ? problem : "");
     if (problem) model_changed();
@@ -95,11 +100,21 @@ static void follow_session(checks *c)
 
 static void follow_shortcut(checks *c)
 {
-    g_autofree char *chord = part_activation_chord("normal");
-    bool blocked = model()->problem[0], taken = !blocked && model_activation_taken();
+    keyid key;
+    unsigned mods;
+    char chord[64] = "";
+    bool have = model_activation("normal", &key, &mods);
+    if (have) describe_chord(key, mods, chord, sizeof chord);
+    bool blocked = model()->problem[0], missing = !blocked && !have, taken = !blocked && model_activation_taken();
     g_autofree char *title = NULL;
     if (blocked) {
         show_row(&c->shortcut, MODEL_PAUSED, "Mouse mode shortcut", "It is checked as soon as i3-mouse can run.");
+    } else if (missing) {
+        /* recording would set $toggle, which then starts nothing */
+        show_row(&c->shortcut, MODEL_ATTENTION, "No shortcut starts mouse mode",
+                 "Your config has no key for it. Add one there, such as <tt>bindsym Super+m mode normal</tt>, or "
+                 "let i3 start mouse mode:");
+        gtk_widget_set_visible(c->record, FALSE);
     } else if (!taken) {
         title = g_strdup_printf("%s is free", chord);
         show_row(&c->shortcut, MODEL_READY, title, "Press it to start mouse mode.");
@@ -113,7 +128,7 @@ static void follow_shortcut(checks *c)
                             "let it start mouse mode:");
         gtk_widget_set_visible(c->record, editable);
     }
-    gtk_widget_set_visible(c->taken, taken);
+    gtk_widget_set_visible(c->taken, taken || missing);
     gtk_button_set_label(GTK_BUTTON(c->record), recording(c)
                                                     ? "Press the new shortcut… (Esc cancels)" : "Record another shortcut");
     g_autofree char *refusal = g_markup_escape_text(c->problem, -1);

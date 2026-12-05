@@ -122,6 +122,9 @@ void        model_set_text(model_setting s, const char *v);
 uint32_t    model_color(model_setting s);
 void        model_set_color(model_setting s, uint32_t rgba);
 void        model_set_exclude_apps(const char *const *apps, int n);
+/* Modifier bits for people, also several of them as the config allows:
+ * "Shift", "Alt+Shift", "None". */
+const char *model_modifier_name(unsigned bits);
 /* Writes the built-in value of each setting in the list. */
 void        model_restore(const model_setting *settings, int n);
 

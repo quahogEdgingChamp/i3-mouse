@@ -428,6 +428,22 @@ void model_set_exclude_apps(const char *const *apps, int n)
     model_changed();
 }
 
+const char *model_modifier_name(unsigned bits)
+{
+    static const unsigned ORDER[] = {MOD_SUPER, MOD_CTRL, MOD_ALT, MOD_SHIFT};
+    static char names[G_N_ELEMENTS(ORDER)][32];
+    static int next;
+    /* a few calls may share one printf */
+    char *out = names[next++ % G_N_ELEMENTS(names)];
+    out[0] = 0;
+    for (size_t i = 0; i < G_N_ELEMENTS(ORDER); i++) {
+        if (!(bits & ORDER[i])) continue;
+        if (out[0]) g_strlcat(out, "+", sizeof names[0]);
+        g_strlcat(out, describe_modifier(ORDER[i]), sizeof names[0]);
+    }
+    return out[0] ? out : "None";
+}
+
 void model_restore(const model_setting *settings, int n)
 {
     settings_values d = *model_defaults();
@@ -705,6 +721,28 @@ static char *read_i3_config(void)
     return NULL;
 }
 
+/* An i3 config line that runs something at login which starts i3-mouse: an
+ * exec or exec_always of i3-mouse itself (not `i3-mouse --mode normal`, which
+ * a bindsym runs too), of dex, or of another runner of autostart entries. */
+static bool starts_i3_mouse(const char *line)
+{
+    g_auto(GStrv) words = g_strsplit_set(line, " \t", -1);
+    int i = 0;
+    while (words[i] && !words[i][0]) i++;
+    if (!words[i] || (strcmp(words[i], "exec") && strcmp(words[i], "exec_always"))) return false;
+    bool program = false;
+    for (i++; words[i]; i++) {
+        g_autofree char *word = g_strdup(words[i]);
+        g_strstrip(g_strdelimit(word, "'\"", ' '));
+        if (!word[0] || !strcmp(word, "--no-startup-id")) continue;
+        g_autofree char *name = g_path_get_basename(word);
+        if (!program && (!strcmp(name, "dex") || strstr(name, "autostart"))) return true;
+        if (!program && !strcmp(name, "i3-mouse")) program = true;
+        else if (program && g_str_has_prefix(word, "--")) return false;   /* --mode, --show, --quit */
+    }
+    return program;
+}
+
 bool model_autostart_needs_exec(void)
 {
     const char *desktop = getenv("XDG_CURRENT_DESKTOP");
@@ -713,11 +751,12 @@ bool model_autostart_needs_exec(void)
     bool i3 = false;
     for (int i = 0; names[i]; i++) i3 |= !g_ascii_strcasecmp(names[i], "i3");
     if (!i3) return false;
-    /* dex or another autostart runner started from the i3 config, or an exec
-     * line for i3-mouse already there */
     g_autofree char *conf = read_i3_config();
     if (!conf) return true;
-    return !strstr(conf, "dex") && !strstr(conf, "autostart") && !strstr(conf, "i3-mouse");
+    g_auto(GStrv) lines = g_strsplit(conf, "\n", -1);
+    for (int i = 0; lines[i]; i++)
+        if (starts_i3_mouse(lines[i])) return false;
+    return true;
 }
 
 const char *model_exec_line(void)

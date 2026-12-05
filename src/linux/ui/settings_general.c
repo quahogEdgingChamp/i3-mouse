@@ -378,7 +378,11 @@ static GtkWidget *idle_row_new(void)
         idle_title(o->secs[i], labels[i], sizeof labels[i]);
         l[i] = labels[i];
     }
-    GtkWidget *row = widget_combo_row_new("Leave mouse mode when idle", NULL, l, o->n, idle_get, idle_set, o);
+    /* the backend lets go of the keyboard after five minutes anyway (keyboard.c) */
+    GtkWidget *row = widget_combo_row_new("Leave mouse mode when idle",
+                                          "After five minutes without a key, a mode always ends so that a screen "
+                                          "locker can take the keyboard.",
+                                          l, o->n, idle_get, idle_set, o);
     g_object_set_data_full(G_OBJECT(row), "i3m-options", o, g_free);
     return row;
 }
