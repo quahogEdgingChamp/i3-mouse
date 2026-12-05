@@ -291,7 +291,7 @@ static void build_home_row(GtkWidget *page)
     s = part_section(page, "Check that it works on your board");
     GtkWidget *card = part_card(s, 14);
     part_add(card, widget_step_new(1, "Open the key viewer", NULL,
-                                   "Go to Settings › Keys › Key viewer. In a terminal, <tt>i3-mouse --keys</tt> prints "
+                                   "Go to Settings › Advanced › Key viewer. In a terminal, <tt>i3-mouse --keys</tt> prints "
                                    "the same."));
     part_add(card, widget_step_new(2, "Hold J", NULL,
                                    "If it shows <b>Right Shift</b>, the board sends the right-hand modifier and it "
