@@ -33,9 +33,20 @@ shift $((OPTIND - 1))
 [ "${1:-}" = "--" ] && shift
 [ $# -gt 0 ] || { echo "x11-sandbox: no command given" >&2; exit 2; }
 # (inside the re-run below, DISPLAY is already the sandbox's own)
-[ -n "${I3M_SANDBOX_BUS:-}" ] || case $disp in
-:0 | :0.* | "${DISPLAY:-none}") echo "x11-sandbox: $disp is a real display; pick another" >&2; exit 2 ;;
-esac
+if [ -z "${I3M_SANDBOX_BUS:-}" ]; then
+    case $disp in
+    :0 | :0.* | "${DISPLAY:-none}") echo "x11-sandbox: $disp is a real display; pick another" >&2; exit 2 ;;
+    esac
+    # another sandbox (or anything) on the same number would take our clients
+    n=${disp#:}
+    n=${n%%.*}
+    # (the lock file holds the server's pid; a server killed outright leaves it
+    # behind, and Xvfb itself takes over such a stale lock)
+    if [ -e "/tmp/.X$n-lock" ] && kill -0 "$(tr -d ' ' <"/tmp/.X$n-lock")" 2>/dev/null; then
+        echo "x11-sandbox: display $disp is in use; pick another" >&2
+        exit 2
+    fi
+fi
 
 # Re-run inside a private session bus, so nothing reaches the real tray or apps.
 # The bus starts no services on demand: the system's would be desktop programs
@@ -57,18 +68,22 @@ if [ -z "${I3M_SANDBOX_BUS:-}" ]; then
   </policy>
 </busconfig>
 EOF
-    DISPLAY=$disp I3M_SANDBOX_BUS=$busconf exec dbus-run-session --config-file="$busconf" -- "$0" -d "$disp" \
-        -s "$size" $([ $comp = 1 ] && echo -c) $([ $tray = 1 ] && echo -t) $([ $keep = 1 ] && echo -k) -- "$@"
+    # --pdeathsig: if the bus runner is killed, this script hears of it and cleans up
+    DISPLAY=$disp I3M_SANDBOX_BUS=$busconf exec dbus-run-session --config-file="$busconf" -- \
+        setpriv --pdeathsig TERM "$0" -d "$disp" -s "$size" \
+        $([ $comp = 1 ] && echo -c) $([ $tray = 1 ] && echo -t) $([ $keep = 1 ] && echo -k) -- "$@"
 fi
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/i3m-sandbox.XXXXXX")
 pids=
+# no waiting here: whatever was started dies with this script anyway (run below)
 cleanup() {
     for p in $pids; do kill "$p" 2>/dev/null || :; done
-    wait 2>/dev/null || :
     rm -rf "$dir" "$I3M_SANDBOX_BUS"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 # nothing of the real session may leak in: its i3 socket, Wayland, the launcher's ids
 unset WAYLAND_DISPLAY SWAYSOCK XAUTHORITY DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKEN
@@ -84,7 +99,13 @@ export XDG_CONFIG_HOME="$home/config" XDG_STATE_HOME="$home/state" XDG_DATA_HOME
        XDG_CACHE_HOME="$home/cache" XDG_RUNTIME_DIR="$home/runtime"
 unset I3MOUSE_CONFIG
 
-Xvfb "$disp" -screen 0 "${size}x24" -nolisten tcp +extension RANDR >"$dir/xvfb.log" 2>&1 &
+# Everything started here dies with this script, even if it is killed outright
+# (setpriv --pdeathsig), so no X server or window manager is left behind.
+# (exec: started with &, the function runs in a subshell, which it replaces, so
+# the program is this script's own child)
+run() { exec setpriv --pdeathsig TERM "$@"; }
+
+run Xvfb "$disp" -screen 0 "${size}x24" -nolisten tcp +extension RANDR >"$dir/xvfb.log" 2>&1 &
 pids="$!"
 export DISPLAY=$disp
 i=0
@@ -109,16 +130,21 @@ bar {
     tray_padding 2
 }
 EOF
-i3 -c "$dir/i3.conf" >"$dir/i3.log" 2>&1 &
+run i3 -c "$dir/i3.conf" >"$dir/i3.log" 2>&1 &
 pids="$pids $!"
-[ $comp = 1 ] && { picom --backend xrender >"$dir/picom.log" 2>&1 & pids="$pids $!"; }
-[ $tray = 1 ] && { snixembed >"$dir/snixembed.log" 2>&1 & pids="$pids $!"; }
+[ $comp = 1 ] && { run picom --backend xrender >"$dir/picom.log" 2>&1 & pids="$pids $!"; }
+[ $tray = 1 ] && { run snixembed >"$dir/snixembed.log" 2>&1 & pids="$pids $!"; }
 sleep 0.6   # i3, its bar and the tray take a moment
 
+# The command and the waits run in the background, so a signal runs the
+# cleanup at once instead of after the command ends.
 status=0
-"$@" || status=$?
+run "$@" &
+cmd=$!
+pids="$pids $cmd"
+wait $cmd || status=$?
 if [ $keep = 1 ]; then
     echo "x11-sandbox: $disp still running; Ctrl+C ends it" >&2
-    while :; do sleep 3600; done
+    while :; do run sleep 3600 & wait $! || :; done
 fi
 exit $status
