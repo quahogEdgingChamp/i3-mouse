@@ -79,12 +79,12 @@ typedef struct {
     char          shown[64];    /* what the button shows now, to rebuild it only on change */
 } shortcut_row;
 
-/* The row recording now; one at a time across windows, as the capture itself. */
-static shortcut_row *recording;
-
+/* The capture is this row's: asked for by its button and not ended since.
+ * Asking the model, not remembering it here, as the capture can end without
+ * the row (Esc, another pane, Welcome recording instead). */
 static bool is_recording(const shortcut_row *s)
 {
-    return recording == s && model_capture_purpose() == CAPTURE_RECORDING;
+    return model_capture_purpose() == CAPTURE_RECORDING && model_capture_owner() == s->button;
 }
 
 /* Another program grabs the chord that starts this mode: it is in the
@@ -168,13 +168,15 @@ static void taken_callout_set(shortcut_row *s, const char *label)
              "the binding of %s, then reload i3.",
              s->mode_words, label);
     g_autofree char *escaped = g_markup_escape_text(text, -1);
-    gtk_box_prepend(GTK_BOX(s->taken), widget_callout_new("i3m-warning-symbolic", title, escaped));
+    gtk_box_prepend(GTK_BOX(s->taken), widget_warning_new(title, escaped));
 }
 
 static void shortcut_follow(gpointer data)
 {
     shortcut_row *s = data;
     bool editable = model_can_edit_shortcut(s->variable);
+    /* an edit of the file took `set` away: nothing to record into */
+    if (!editable && is_recording(s)) model_capture_stop();
     keyid key = KEY_NONE;
     unsigned mods = 0;
     bool have = model_activation(s->mode, &key, &mods);
@@ -206,7 +208,11 @@ static void shortcut_follow(gpointer data)
 static void recorded(keyid key, unsigned mods, gpointer data)
 {
     shortcut_row *s = data;
-    recording = NULL;
+    /* the file may have changed while the keys were awaited */
+    if (!model_can_edit_shortcut(s->variable)) {
+        model_changed();
+        return;
+    }
     const char *problem = model_shortcut_problem(s->mode, key, mods);
     snprintf(s->message, sizeof s->message, "%s", problem ? problem : "");
     if (!problem) model_set_shortcut(s->variable, key, mods);
@@ -217,23 +223,12 @@ static void shortcut_clicked(GtkButton *b, gpointer data)
 {
     shortcut_row *s = data;
     if (is_recording(s)) {
-        recording = NULL;
         model_capture_stop();
         return;
     }
     s->message[0] = 0;
     model_capture_stop();
-    recording = s;
     model_capture_record(GTK_WIDGET(b), recorded, s);
-}
-
-static void shortcut_destroyed(GtkWidget *w, gpointer data)
-{
-    (void)w;
-    if (recording == data) {
-        recording = NULL;
-        model_capture_stop();
-    }
 }
 
 static void shortcut_free(gpointer data)
@@ -271,7 +266,6 @@ static GtkWidget *shortcut_row_new(const char *title, const char *variable, cons
     adw_action_row_add_suffix(s->row, s->fixed);
 
     taken_box_new(s);
-    g_signal_connect(row, "destroy", G_CALLBACK(shortcut_destroyed), s);
     shortcut_follow(s);
     model_listen_widget(row, shortcut_follow, s);
     return row;

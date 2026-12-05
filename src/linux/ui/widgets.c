@@ -540,9 +540,24 @@ GtkWidget *widget_callout_new(const char *icon_name, const char *title, const ch
         gtk_widget_add_css_class(t, "heading");
         gtk_box_append(GTK_BOX(text), t);
     }
-    gtk_box_append(GTK_BOX(text), text_label(markup, NULL));
+    GtkWidget *body = text_label(markup, NULL);
+    gtk_box_append(GTK_BOX(text), body);
     gtk_box_append(GTK_BOX(box), text);
+    g_object_set_data(G_OBJECT(box), "i3m-text", body);
     return box;
+}
+
+GtkWidget *widget_warning_new(const char *title, const char *markup)
+{
+    GtkWidget *box = widget_callout_new("i3m-warning-symbolic", title, markup);
+    gtk_widget_add_css_class(box, "callout-warning");
+    return box;
+}
+
+void widget_callout_set_markup(GtkWidget *callout, const char *markup)
+{
+    GtkLabel *body = g_object_get_data(G_OBJECT(callout), "i3m-text");
+    if (body && strcmp(gtk_label_get_label(body), markup)) gtk_label_set_markup(body, markup);
 }
 
 GtkWidget *widget_step_new(int number, const char *title, GtkWidget *keys, const char *markup)

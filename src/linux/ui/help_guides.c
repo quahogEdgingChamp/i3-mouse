@@ -16,7 +16,13 @@ static char *tidy_path(const char *path)
     return g_strdup(path);
 }
 
-static GtkWindow *window_of(GtkButton *b) { return GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(b))); }
+/* Help has no toasts: a failed launch says so in a small dialog. */
+static void open_failed(GtkWidget *from, const char *message)
+{
+    AdwDialog *d = adw_alert_dialog_new(message, "No program to open it was found, or it failed to start.");
+    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(d), "close", "Close");
+    adw_dialog_present(d, from);
+}
 
 /* ---------------------------------------------------------------- Customizing */
 
@@ -34,15 +40,17 @@ static char *config_text(void)
     g_string_append(s, "It uses i3 syntax and is read again whenever you save it. If the file has a mistake, the tray "
                        "menu reports it and the settings that last loaded stay in use (the built-in ones if it failed "
                        "at startup) until you fix it.");
-    if (m->config_error[0]) {
-        g_autofree char *error = g_markup_escape_text(m->config_error, -1);
-        g_string_append_printf(s, "\n\n<b>It has a mistake now:</b> %s", error);
-    }
     return g_string_free(s, FALSE);
 }
 
-static void open_config(GtkButton *b, gpointer data) { (void)data; model_open_config(window_of(b)); }
-static void reveal_config(GtkButton *b, gpointer data) { (void)data; model_reveal_config(window_of(b)); }
+static char *config_error_text(void) { return g_markup_escape_text(model()->config_error, -1); }
+
+static void open_config(GtkButton *b, gpointer data) { (void)data; model_open_config(GTK_WIDGET(b), open_failed); }
+static void reveal_config(GtkButton *b, gpointer data)
+{
+    (void)data;
+    model_reveal_config(GTK_WIDGET(b), open_failed);
+}
 
 static void reload_config(GtkButton *b, gpointer data)
 {
@@ -55,6 +63,7 @@ static void config_section(GtkWidget *page)
 {
     GtkWidget *s = part_section(page, "The config file");
     part_add(s, part_live_text(config_text, false));
+    part_add(s, part_live_warning("The config file has a mistake now", config_error_text));
     GtkWidget *buttons = part_buttons(s);
     part_button(buttons, "Open config file", true, G_CALLBACK(open_config), NULL);
     part_button(buttons, "Show in file manager", false, G_CALLBACK(reveal_config), NULL);
@@ -194,13 +203,7 @@ void help_build_customizing(GtkWidget *page)
 
 /* ---------------------------------------------------------------- Troubleshooting */
 
-static char *problem_text(void)
-{
-    const char *problem = model()->problem;
-    if (!problem[0]) return g_strdup("");
-    g_autofree char *escaped = g_markup_escape_text(problem, -1);
-    return g_strdup_printf("<b>Right now:</b> %s", escaped);
-}
+static char *problem_text(void) { return g_markup_escape_text(model()->problem, -1); }
 
 static char *shortcut_text(void)
 {
@@ -226,7 +229,7 @@ static void copy_diagnostics(GtkButton *b, gpointer data)
     g_timeout_add_seconds_once(2, copied, g_object_ref(b));
 }
 
-static void open_log(GtkButton *b, gpointer data) { (void)data; model_open_log(window_of(b)); }
+static void open_log(GtkButton *b, gpointer data) { (void)data; model_open_log(GTK_WIDGET(b), open_failed); }
 
 static char *log_text(void)
 {
@@ -247,7 +250,7 @@ static void session_section(GtkWidget *page)
     part_add(s, part_text("A tray icon with an exclamation mark, or a Welcome window that stays open, means i3-mouse "
                           "cannot work. Other causes, such as a display it cannot open or an X server without XTEST, "
                           "are named the same way."));
-    part_add(s, part_live_text(problem_text, false));
+    part_add(s, part_live_warning("i3-mouse can't work right now", problem_text));
 }
 
 static void shortcut_section(GtkWidget *page)

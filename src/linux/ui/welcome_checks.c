@@ -22,6 +22,12 @@ bool welcome_checks_blocking(void) { return model()->problem[0] || model_activat
 
 /* ---------------------------------------------------------------- the shortcut to record */
 
+/* The capture is Welcome's, not that of a shortcut row in Settings. */
+static bool recording(const checks *c)
+{
+    return model_capture_purpose() == CAPTURE_RECORDING && model_capture_owner() == GTK_WIDGET(c->window);
+}
+
 static void recorded(keyid key, unsigned mods, gpointer data)
 {
     checks *c = data;
@@ -35,7 +41,7 @@ static void record_clicked(GtkButton *button, gpointer data)
 {
     (void)button;
     checks *c = data;
-    if (model_capture_purpose() == CAPTURE_RECORDING) {
+    if (recording(c)) {
         model_capture_stop();
         return;
     }
@@ -108,9 +114,10 @@ static void follow_shortcut(checks *c)
         gtk_widget_set_visible(c->record, editable);
     }
     gtk_widget_set_visible(c->taken, taken);
-    gtk_button_set_label(GTK_BUTTON(c->record), model_capture_purpose() == CAPTURE_RECORDING
+    gtk_button_set_label(GTK_BUTTON(c->record), recording(c)
                                                     ? "Press the new shortcut… (Esc cancels)" : "Record another shortcut");
-    gtk_label_set_text(GTK_LABEL(c->message), c->problem);
+    g_autofree char *refusal = g_markup_escape_text(c->problem, -1);
+    widget_callout_set_markup(c->message, refusal);
     gtk_widget_set_visible(c->message, c->problem[0] != 0);
     g_autofree char *line = model_i3_binding("normal");
     part_code_set(c->i3_line, line);
@@ -157,8 +164,7 @@ static GtkWidget *taken_new(checks *c)
     c->record = gtk_button_new_with_label("Record another shortcut");
     gtk_widget_set_halign(c->record, GTK_ALIGN_START);
     g_signal_connect(c->record, "clicked", G_CALLBACK(record_clicked), c);
-    c->message = part_note(NULL);
-    gtk_widget_add_css_class(c->message, "warning");
+    c->message = widget_warning_new(NULL, "");
     gtk_box_append(GTK_BOX(box), c->record);
     gtk_box_append(GTK_BOX(box), c->message);
     gtk_box_append(GTK_BOX(box), part_note("Add the line to your i3 config instead:"));

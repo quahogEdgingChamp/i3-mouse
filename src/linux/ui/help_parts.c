@@ -102,6 +102,21 @@ static GtkWidget *live_new(GtkWidget *target, part_text_fn fn, model_listener fo
 
 GtkWidget *part_live_text(part_text_fn fn, bool dim) { return live_new(label_new(NULL, dim), fn, live_text_follow); }
 
+static void live_warning_follow(gpointer data)
+{
+    live *l = data;
+    char *text = l->fn();
+    widget_callout_set_markup(l->target, text);
+    gtk_widget_set_visible(l->target, text[0] != 0);
+    g_free(l->shown);
+    l->shown = text;
+}
+
+GtkWidget *part_live_warning(const char *title, part_text_fn fn)
+{
+    return live_new(widget_warning_new(title, ""), fn, live_warning_follow);
+}
+
 GtkWidget *part_keys(const char *spec)
 {
     g_auto(GStrv) chords = g_strsplit(spec, " ", -1);

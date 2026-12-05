@@ -315,7 +315,7 @@ static gboolean run_action(gpointer data)
 {
     switch ((menu_action)GPOINTER_TO_INT(data)) {
     case DO_NOTHING: break;
-    case DO_OPEN_CONFIG: model_open_config(NULL); break;
+    case DO_OPEN_CONFIG: model_open_config(NULL, NULL); break;
     case DO_KEYS_PANE: ui_show_settings(PANE_KEYS); break;
     case DO_MOUSE: app_enter_mode("normal"); break;
     case DO_HINT: app_enter_mode("hint"); break;

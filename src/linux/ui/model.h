@@ -185,9 +185,13 @@ const char *model_exec_line(void);                           /* "exec --no-start
 
 /* ---- files and diagnostics ---- */
 
-void  model_open_config(GtkWindow *parent);                  /* creates it from the built-in one if needed */
-void  model_reveal_config(GtkWindow *parent);                /* its folder in the file manager */
-void  model_open_log(GtkWindow *parent);
+/* Called when a file could not be opened, with the widget that asked and a
+ * line for people: "Couldn't open the log". Not called once `from` is gone. */
+typedef void (*model_open_failed)(GtkWidget *from, const char *message);
+/* `from` is the widget that asks (its window is the parent), or NULL. */
+void  model_open_config(GtkWidget *from, model_open_failed failed);    /* created from the built-in one if needed */
+void  model_reveal_config(GtkWidget *from, model_open_failed failed);  /* its folder in the file manager */
+void  model_open_log(GtkWidget *from, model_open_failed failed);
 char *model_diagnostics(void);                               /* for "Copy diagnostics"; g_free it */
 void  model_copy_diagnostics(void);                          /* to the clipboard */
 
@@ -214,6 +218,8 @@ void model_capture_record(GtkWidget *owner, capture_done done, gpointer data);
 void model_capture_view(GtkWidget *owner);
 void model_capture_stop(void);
 capture_purpose model_capture_purpose(void);
+/* The widget that started the capture running now, or NULL. */
+GtkWidget *model_capture_owner(void);
 /* The recent events while viewing, newest first; returns how many (at most 12). */
 int  model_capture_events(const capture_event **events);
 
