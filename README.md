@@ -141,6 +141,9 @@ the tray. Press `Super+M`.
 `⌘` and `Super` chords still reach the app and the window manager while a mode is
 on, so `⌘C`, `⌘Tab` and your i3 `$mod` bindings keep working, even mid-drag.
 
+Every key of every mode, including the ones the cheat sheet leaves out, is in
+[docs/keybindings.md](docs/keybindings.md).
+
 <p align="center">
   <img src="docs/images/cheatsheet-normal-dark.png" width="480" alt="The cheat sheet shown by the ? key">
 </p>
@@ -225,6 +228,7 @@ Everywhere:
 
 ## Documentation
 
+- [Keys](docs/keybindings.md): every default key in every mode, hidden ones included
 - [Configuration](docs/configuration.md): syntax, every setting and command, examples
 - [Development](docs/development.md): layout, building, testing, packaging, releasing
 - [Changelog](CHANGELOG.md)
