@@ -23,7 +23,7 @@
  *   fake-dump, fake-diagnostics  the model, or the "Copy diagnostics" text, on stderr
  *
  * Build it like build/i3-mouse, with this file in place of src/linux/x11.c,
- * keyboard.c, overlay.c, session.c and doctor.c, plus -lX11. */
+ * keyboard.c, wheel.c, overlay.c, session.c and doctor.c, plus -lX11. */
 #include <X11/Xlib.h>
 #include <glib-unix.h>
 #include <signal.h>

@@ -1,0 +1,190 @@
+/* Wheel clicks on X11.
+ *
+ * A click goes out through XTest as a relative step on the scroll axis of a
+ * real pointer that has one (XInput 2.1 smooth scrolling). The server reports
+ * it the way it reports that pointer's own wheel: as a smooth-scroll motion to
+ * XInput 2 clients, and as buttons 4 to 7, flagged emulated, to the others.
+ * Plain XTest buttons come from the XTEST device, which has no scroll axes,
+ * and some clients drop them while any pointer has some: kitty 0.46 to 0.49
+ * does (kitty issue #9958). With no such pointer (Xvfb, some virtual
+ * machines) clicks go out as buttons 4 to 7, which every client then takes.
+ *
+ * Clients measure a scroll as the change from the axis value they saw last.
+ * GTK forgets that value when the pointer enters a window or the device behind
+ * the pointer changes, which our own XTest moves and clicks do; kitty when the
+ * pointer leaves a window. The first event after that only sets the value, so
+ * a click there would be lost: a step of 0 goes first to set it.
+ *
+ * Every step carries the axes from 0 on, 0 for x, y and the rest: X.Org
+ * (21.1.26 at least) takes the values of a step that starts at a later axis
+ * from the wrong place in its request, so they all arrive as 0. */
+#include <X11/Xatom.h>
+#include <X11/extensions/XInput.h>
+#include <X11/extensions/XInput2.h>
+#include <X11/extensions/XTest.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "x11.h"
+
+#define CLICK_POINTS 40.0   /* points of scrolling per wheel click */
+#define GESTURE_GAP  0.5    /* seconds without a click that start a new scroll */
+#define MAX_AXES     36     /* the X server's MAX_VALUATORS */
+
+enum { HORIZONTAL, VERTICAL };
+
+typedef struct {
+    XID    id;              /* the XInput device; 0: none, use buttons */
+    char   name[64];
+    int    axis[2];         /* valuator of each direction; -1: none */
+    double step[2];         /* the value change of one click (the axis increment) */
+    bool   finger;          /* a touchpad or touchscreen */
+} scroller;
+
+static scroller cur;        /* where clicks go */
+static XDevice *dev;        /* cur.id, opened for XTest */
+static double last_click = -1;
+static bool reset;          /* clients may have forgotten the axis value */
+static double left_x, left_y;   /* points not yet sent as a click */
+
+/* Touchpads scroll by finger distance, and kitty reads their steps as pixels:
+ * a wheel is a better device to speak for. */
+static bool finger_based(const XIDeviceInfo *d)
+{
+    for (int i = 0; i < d->num_classes; i++)
+        if (d->classes[i]->type == XITouchClass) return true;
+    Atom tapping = XInternAtom(xdpy, "libinput Tapping Enabled", True);
+    if (tapping == None) return false;
+    Atom type = None;
+    int format;
+    unsigned long n, after;
+    unsigned char *data = NULL;
+    XIGetProperty(xdpy, d->deviceid, tapping, 0, 1, False, AnyPropertyType, &type, &format, &n, &after, &data);
+    if (data) XFree(data);
+    return type != None;
+}
+
+/* The enabled pointer with a vertical scroll axis, a wheel before a touchpad;
+ * with none, one with only a horizontal axis; else none (id 0). */
+static scroller find(void)
+{
+    scroller best = {.id = 0};
+    int best_rank = 4, n = 0;
+    x_trap_begin();
+    XIDeviceInfo *info = XIQueryDevice(xdpy, XIAllDevices, &n);
+    for (int i = 0; i < n; i++) {
+        const XIDeviceInfo *d = &info[i];
+        if (d->use != XISlavePointer || !d->enabled) continue;
+        scroller s = {.id = (XID)d->deviceid, .axis = {-1, -1}};
+        for (int c = 0; c < d->num_classes; c++) {
+            if (d->classes[c]->type != XIScrollClass) continue;
+            const XIScrollClassInfo *k = (const XIScrollClassInfo *)d->classes[c];
+            int dir = k->scroll_type == XIScrollTypeHorizontal ? HORIZONTAL : VERTICAL;
+            if (s.axis[dir] < 0 && k->number < MAX_AXES && fabs(k->increment) >= 1) {
+                s.axis[dir] = k->number;
+                s.step[dir] = k->increment;
+            }
+        }
+        if (s.axis[VERTICAL] < 0 && s.axis[HORIZONTAL] < 0) continue;
+        s.finger = finger_based(d);
+        int rank = (s.axis[VERTICAL] < 0) * 2 + s.finger;
+        if (rank >= best_rank) continue;
+        snprintf(s.name, sizeof s.name, "%s", d->name + strspn(d->name, " "));
+        best = s;
+        best_rank = rank;
+    }
+    if (info) XIFreeDeviceInfo(info);
+    if (x_trap_end()) best.id = 0;      /* a device went away while we looked */
+    return best;
+}
+
+/* Looked up again at the start of every scroll, so a mouse plugged in, taken
+ * out or turned off since is followed. */
+static void choose(void)
+{
+    scroller s = find();
+    if (s.id == cur.id && dev) {
+        cur = s;
+        return;
+    }
+    if (dev) XCloseDevice(xdpy, dev);
+    dev = NULL;
+    cur = s;
+    if (!cur.id) return;
+    x_trap_begin();
+    dev = XOpenDevice(xdpy, cur.id);
+    if (x_trap_end() && dev) {
+        XCloseDevice(xdpy, dev);
+        dev = NULL;
+    }
+    if (!dev) cur.id = 0;
+}
+
+/* A relative step of the scroll axes, in clicks: x and y stay where they are. */
+static void step(int h, int v)
+{
+    int axes[MAX_AXES] = {0}, n = 0, by[2] = {h, v};
+    for (int dir = 0; dir < 2; dir++) {
+        int a = cur.axis[dir];
+        if (a < 0) continue;
+        axes[a] = (int)lround(by[dir] * cur.step[dir]);
+        if (a >= n) n = a + 1;
+    }
+    XTestFakeDeviceMotionEvent(xdpy, dev, True, 0, axes, n, CurrentTime);
+}
+
+static void button(unsigned b, int n)
+{
+    for (int i = 0; i < n; i++) {
+        XTestFakeButtonEvent(xdpy, b, True, CurrentTime);
+        XTestFakeButtonEvent(xdpy, b, False, CurrentTime);
+    }
+}
+
+/* n clicks in one direction: down or right when n > 0. One step per click,
+ * as a wheel sends them. */
+static void clicks(int dir, int n)
+{
+    if (!n) return;
+    if (!dev || cur.axis[dir] < 0) {
+        unsigned b = dir == VERTICAL ? (n > 0 ? 5 : 4) : (n > 0 ? 7 : 6);
+        button(b, abs(n));
+        return;
+    }
+    int one = n > 0 ? 1 : -1;
+    for (int i = 0; i < abs(n); i++) step(dir == HORIZONTAL ? one : 0, dir == VERTICAL ? one : 0);
+}
+
+void wheel_pointer_used(void) { reset = true; }
+
+void plat_scroll(double dx, double dy, unsigned mods)
+{
+    (void)mods;
+    if (!xdpy || x_keys_only) return;
+    left_x += dx;
+    left_y += dy;
+    int nx = (int)(left_x / CLICK_POINTS), ny = (int)(left_y / CLICK_POINTS);
+    if (!nx && !ny) return;
+    left_x -= nx * CLICK_POINTS;
+    left_y -= ny * CLICK_POINTS;
+    double now = plat_now();
+    bool fresh = last_click < 0 || now - last_click > GESTURE_GAP;
+    if (fresh) choose();
+    last_click = now;
+    if (dev && (fresh || reset)) step(0, 0);
+    reset = false;
+    clicks(VERTICAL, ny);
+    clicks(HORIZONTAL, nx);
+    XFlush(xdpy);
+}
+
+void wheel_describe(char *out, size_t len)
+{
+    scroller s = find();
+    if (!s.id) snprintf(out, len, "as wheel buttons 4-7 (no pointer has smooth-scroll axes)");
+    else
+        snprintf(out, len, "through the scroll axes of \"%s\" (XInput device %lu%s)", s.name, (unsigned long)s.id,
+                 s.finger ? ", a touchpad" : "");
+}

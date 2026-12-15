@@ -2,6 +2,7 @@
  *   x11.c       the X connection and main loop, pointer and monitors, startup,
  *               shutdown, the log file and the app_* services of app.h
  *   keyboard.c  keys, grabs, conflicts, pause, excluded apps and key capture
+ *   wheel.c     wheel clicks, through a real pointer's scroll axes
  *   overlay.c   the ring, hint, grid and cheat sheet windows
  *   session.c   sleep, the lock screen and screen lockers
  *   doctor.c    i3-mouse --doctor
@@ -60,6 +61,10 @@ void        kb_wake(void);                      /* after sleep or unlock: held k
 void        kb_shutdown(void);                  /* drops every grab */
 /* Tries to grab the chord: 0 free, 1 taken by another client, -1 no such key. */
 int         kb_probe_chord(keyid key, unsigned mods);
+
+/* ---- wheel.c (and plat_scroll) ---- */
+void        wheel_pointer_used(void);           /* we moved or clicked through XTest */
+void        wheel_describe(char *out, size_t len); /* how clicks go out, for --doctor */
 
 /* ---- overlay.c ---- */
 void        ov_init(void);
