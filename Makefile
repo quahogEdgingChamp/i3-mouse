@@ -20,7 +20,7 @@ override CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Isrc -Ibuild
 PREFIX  ?= $(HOME)/.local
 VERSION := $(shell sed -n 's/^\#define I3M_VERSION "\(.*\)"/\1/p' src/version.h)
 
-CORE    := src/keys.c src/config.c src/engine.c src/selftest.c
+CORE    := src/keys.c src/config.c src/engine.c src/selftest.c src/update.c
 UNAME   := $(shell uname -s)
 
 # glibc hides POSIX and XSI names (strtok_r, M_SQRT1_2) under strict -std=c11;
@@ -45,11 +45,14 @@ build/default_config.o: src/default_config.c build/default_conf.inc
 # SANITIZE= runs the tests without the sanitizer runtimes (Fedora: libasan, libubsan)
 SANITIZE ?= -fsanitize=address,undefined
 
-TESTS := build/test_engine
+TESTS := build/test_engine build/test_update
 
 build/test_engine: tests/test_engine.c $(CORE) src/*.h build/default_conf.inc | build
 	$(CC) $(CFLAGS) $(SANITIZE) tests/test_engine.c src/keys.c src/config.c \
 	      src/engine.c src/default_config.c -lm -o $@
+
+build/test_update: tests/test_update.c src/update.c src/update.h | build
+	$(CC) $(CFLAGS) $(SANITIZE) tests/test_update.c src/update.c -o $@
 
 ifeq ($(UNAME),Linux)
 ifneq ($(wildcard tests/test_describe.c),)
@@ -81,8 +84,8 @@ ARCHFLAGS := -target $(TARGET)
 SWIFT_SRC := $(wildcard src/macos/ui/*.swift)
 FRAMEWORKS := -framework Cocoa -framework ApplicationServices -framework QuartzCore -framework Carbon \
               -framework IOKit -framework ServiceManagement -framework SwiftUI
-OBJS := build/keys.o build/config.o build/engine.o build/main.o build/selftest.o build/default_config.o \
-        build/macos.o build/ui.o
+OBJS := build/keys.o build/config.o build/engine.o build/main.o build/selftest.o build/update.o \
+        build/default_config.o build/macos.o build/ui.o
 
 APP      := build/i3-mouse.app
 APPDIR   ?= /Applications
