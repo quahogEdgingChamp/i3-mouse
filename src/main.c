@@ -11,6 +11,7 @@
 void ui_render(const char *dir);   /* src/macos/ui */
 void ui_doctor(void);
 void ui_uninstall(void);
+int  ui_update_remote(void);       /* 0: the running copy was asked to update */
 #endif
 #ifdef __linux__
 #include "linux/app.h"
@@ -55,6 +56,7 @@ static void usage(FILE *f)
         "       i3-mouse --doctor          print what the app sees: permission, Secure Input, config\n"
         "       i3-mouse --render-ui DIR   save the windows as PNG files into DIR\n"
         "       i3-mouse --uninstall       remove the login item and the permission entry\n"
+        "       i3-mouse --update          tell the copy that runs to install a newer version, if any\n"
 #endif
 #ifdef __linux__
         "       i3-mouse --doctor          print what the app sees: session, display, grabs, config\n"
@@ -64,6 +66,7 @@ static void usage(FILE *f)
         "       i3-mouse --mode NAME       enter a mode (default leaves it), e.g. from an i3 bindsym\n"
         "       i3-mouse --show WHAT       open settings, help or welcome, or toggle the cheatsheet\n"
         "       i3-mouse --pause | --resume | --quit\n"
+        "       i3-mouse --update          install a newer version, if there is one\n"
 #endif
         "\n"
         "Config: $I3MOUSE_CONFIG, $XDG_CONFIG_HOME/i3-mouse/config or\n"
@@ -102,6 +105,11 @@ int main(int argc, char **argv)
 #ifdef __APPLE__
         else if (!strcmp(a, "--doctor")) doctor = true;
         else if (!strcmp(a, "--uninstall")) { ui_uninstall(); return 0; }
+        else if (!strcmp(a, "--update")) {
+            if (ui_update_remote() == 0) return 0;
+            fprintf(stderr, "i3-mouse is not running\n");
+            return 1;
+        }
         else if (!strcmp(a, "--render-ui") && i + 1 < argc) render_dir = argv[++i];
 #endif
 #ifdef __linux__
@@ -112,6 +120,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--pause")) remote = "pause";
         else if (!strcmp(a, "--resume")) remote = "resume";
         else if (!strcmp(a, "--quit")) remote = "quit";
+        else if (!strcmp(a, "--update")) remote = "update";
 #endif
         else if (!strcmp(a, "--print-config")) { fputs(config_default_text(), stdout); return 0; }
         else if (!strcmp(a, "--version")) { puts("i3-mouse " I3M_VERSION); return 0; }
