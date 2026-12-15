@@ -13,7 +13,10 @@
  * GTK forgets that value when the pointer enters a window or the device behind
  * the pointer changes, which our own XTest moves and clicks do; kitty when the
  * pointer leaves a window. The first event after that only sets the value, so
- * a click there would be lost: a step of 0 goes first to set it.
+ * a click there would be lost: a step of 0 goes first to set it. Qt instead
+ * asks the server for the value when the device changes, and by then the
+ * server may have taken in the clicks sent right behind: so after that step
+ * the clicks wait a moment, until every client has seen the change.
  *
  * Every step carries the axes from 0 on, 0 for x, y and the rest: X.Org
  * (21.1.26 at least) takes the values of a step that starts at a later axis
@@ -22,6 +25,7 @@
 #include <X11/extensions/XInput.h>
 #include <X11/extensions/XInput2.h>
 #include <X11/extensions/XTest.h>
+#include <glib.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +34,9 @@
 #include "x11.h"
 
 #define CLICK_POINTS 40.0   /* points of scrolling per wheel click */
-#define GESTURE_GAP  0.5    /* seconds without a click that start a new scroll */
+#define KEYS_GAP     0.1    /* seconds without a call: the scroll keys were let go */
+#define GESTURE_GAP  0.5    /* seconds without a call that start a new scroll */
+#define SETTLE_MS    40     /* how long clicks wait after a step of 0 */
 #define MAX_AXES     36     /* the X server's MAX_VALUATORS */
 
 enum { HORIZONTAL, VERTICAL };
@@ -45,9 +51,12 @@ typedef struct {
 
 static scroller cur;        /* where clicks go */
 static XDevice *dev;        /* cur.id, opened for XTest */
-static double last_click = -1;
-static bool reset;          /* clients may have forgotten the axis value */
-static double left_x, left_y;   /* points not yet sent as a click */
+static double last_call = -1;   /* plat_scroll's last call */
+static bool starting = true;    /* the next click starts a scroll */
+static bool reset;              /* clients may have forgotten the axis value */
+static double left_x, left_y;   /* points of this scroll not yet sent as a click */
+static int wait_x, wait_y;      /* clicks waiting for clients to take in a step of 0 */
+static guint settle_id;         /* the timeout that sends them */
 
 /* Touchpads scroll by finger distance, and kitty reads their steps as pixels:
  * a wheel is a better device to speak for. */
@@ -159,25 +168,61 @@ static void clicks(int dir, int n)
 
 void wheel_pointer_used(void) { reset = true; }
 
+static void send_waiting(void)
+{
+    clicks(VERTICAL, wait_y);
+    clicks(HORIZONTAL, wait_x);
+    wait_x = wait_y = 0;
+    XFlush(xdpy);
+}
+
+/* While the pointer also moves, the clicks don't wait for it to stop: a step
+ * of 0 still goes first, without a wait. */
+static gboolean settled(gpointer data)
+{
+    (void)data;
+    settle_id = 0;
+    if (!xdpy) return G_SOURCE_REMOVE;
+    if (dev && reset) step(0, 0);
+    reset = false;
+    send_waiting();
+    return G_SOURCE_REMOVE;
+}
+
+/* A key press starts afresh: what was left of the last scroll is dropped, and
+ * the first amount is a click at least, so a tap always scrolls, even with a
+ * scroll_step under a click. Carried over, less than a click the other way
+ * would swallow the tap. */
+static void add(double *left, double d, bool pressed)
+{
+    if (!d) return;
+    if (pressed || *left * d < 0) *left = copysign(fmax(fabs(d), CLICK_POINTS), d);
+    else *left += d;
+}
+
 void plat_scroll(double dx, double dy, unsigned mods)
 {
     (void)mods;
     if (!xdpy || x_keys_only) return;
-    left_x += dx;
-    left_y += dy;
+    double now = plat_now(), gap = last_call < 0 ? GESTURE_GAP + 1 : now - last_call;
+    last_call = now;
+    if (gap > GESTURE_GAP) starting = true;
+    add(&left_x, dx, gap > KEYS_GAP);
+    add(&left_y, dy, gap > KEYS_GAP);
     int nx = (int)(left_x / CLICK_POINTS), ny = (int)(left_y / CLICK_POINTS);
     if (!nx && !ny) return;
     left_x -= nx * CLICK_POINTS;
     left_y -= ny * CLICK_POINTS;
-    double now = plat_now();
-    bool fresh = last_click < 0 || now - last_click > GESTURE_GAP;
-    if (fresh) choose();
-    last_click = now;
-    if (dev && (fresh || reset)) step(0, 0);
-    reset = false;
-    clicks(VERTICAL, ny);
-    clicks(HORIZONTAL, nx);
-    XFlush(xdpy);
+    wait_x += nx;
+    wait_y += ny;
+    if (starting) choose();
+    if (dev && (starting || reset)) {
+        step(0, 0);
+        XFlush(xdpy);
+        if (!settle_id) settle_id = g_timeout_add(SETTLE_MS, settled, NULL);
+    }
+    starting = reset = false;
+    if (!settle_id) send_waiting();
 }
 
 void wheel_describe(char *out, size_t len)
