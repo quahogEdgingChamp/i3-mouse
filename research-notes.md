@@ -238,6 +238,9 @@ Fedora 44 (GLib 2.88, curl 8.18, OpenSSH 10.2, dnf5 5.4.8) and macOS 27.2.1.
 - `sync_on_commit: true` pushes after every push to Forgejo; `POST
   .../push_mirrors-sync` forces one. It mirrors branches and tags only, not releases.
   Local test, GitHub refs identical after a sync · checked 2026-12-05
+- `sync_on_commit` does not carry a branch deletion: a branch deleted on Forgejo
+  stayed on GitHub until `POST …/push_mirrors-sync` (or the 8 h interval).
+  Local test · checked 2026-12-15
 - A release asset downloads from its `browser_download_url` with basic auth;
   `GET .../releases/{id}/assets/{id}` returns the asset's JSON, not the file.
   Local test · checked 2026-12-05
