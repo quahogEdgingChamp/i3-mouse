@@ -202,6 +202,7 @@ static void load_prefs(void)
 {
     M.prefs.show_tray = true;
     M.prefs.settings_pane = PANE_GENERAL;
+    M.prefs.check_updates = true;
     g_autoptr(GKeyFile) kf = g_key_file_new();
     g_autofree char *path = prefs_path();
     if (!g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, NULL)) return;
@@ -209,6 +210,10 @@ static void load_prefs(void)
     bool b = g_key_file_get_boolean(kf, "app", "show-tray-icon", &err);
     if (!err) M.prefs.show_tray = b;
     g_clear_error(&err);
+    b = g_key_file_get_boolean(kf, "app", "check-for-updates", &err);
+    if (!err) M.prefs.check_updates = b;
+    g_clear_error(&err);
+    M.prefs.last_update_check = g_key_file_get_int64(kf, "app", "last-update-check", NULL);
     M.prefs.cheat_sheet_on_enter = g_key_file_get_boolean(kf, "app", "show-keys-when-a-mode-starts", NULL);
     M.prefs.onboarded = g_key_file_get_boolean(kf, "app", "onboarded", NULL);
     g_autofree char *pane = g_key_file_get_string(kf, "app", "settings-pane", NULL);
@@ -224,6 +229,8 @@ static void save_prefs(void)
     g_key_file_set_boolean(kf, "app", "show-keys-when-a-mode-starts", M.prefs.cheat_sheet_on_enter);
     g_key_file_set_boolean(kf, "app", "onboarded", M.prefs.onboarded);
     g_key_file_set_string(kf, "app", "settings-pane", model_pane_name(M.prefs.settings_pane));
+    g_key_file_set_boolean(kf, "app", "check-for-updates", M.prefs.check_updates);
+    if (M.prefs.last_update_check) g_key_file_set_int64(kf, "app", "last-update-check", M.prefs.last_update_check);
     g_autofree char *path = prefs_path();
     g_autofree char *dir = g_path_get_dirname(path);
     GError *err = NULL;
@@ -281,6 +288,23 @@ void model_set_onboarded(bool done)
     ensure_loaded();
     if (M.prefs.onboarded == done) return;
     M.prefs.onboarded = done;
+    save_prefs();
+    model_changed();
+}
+
+void model_set_check_updates(bool on)
+{
+    ensure_loaded();
+    if (M.prefs.check_updates == on) return;
+    M.prefs.check_updates = on;
+    save_prefs();
+    model_changed();
+}
+
+void model_set_last_update_check(int64_t when)
+{
+    ensure_loaded();
+    M.prefs.last_update_check = when;
     save_prefs();
     model_changed();
 }
