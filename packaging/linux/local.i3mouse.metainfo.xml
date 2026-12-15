@@ -40,6 +40,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.1" date="2026-12-15">
+      <description>
+        <p>An Update button in the tray menu and Settings, and scrolling that works in kitty.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-05">
       <description>
         <p>The Linux app: a tray icon, Settings, Help and Welcome windows, for i3 and other X11 desktops.</p>

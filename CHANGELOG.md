@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.1] - 2026-12-15
+
+An Update button on both systems, so this is the last version to install by
+hand; and scrolling that works in kitty on Linux.
 
 ### Added
 - **Update button.** A minute after it starts and once a day, i3-mouse looks for
