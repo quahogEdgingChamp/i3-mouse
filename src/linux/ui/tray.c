@@ -15,6 +15,7 @@
 #include "model.h"
 #include "shell.h"
 #include "store.h"
+#include "updater.h"
 
 #define ITEM_PATH    "/StatusNotifierItem"
 #define MENU_PATH    "/MenuBar"
@@ -153,7 +154,7 @@ static draw_glyph_kind current_glyph(void)
 
 typedef enum {
     DO_NOTHING, DO_OPEN_CONFIG, DO_KEYS_PANE, DO_MOUSE, DO_HINT, DO_GRID, DO_TYPING, DO_PAUSE,
-    DO_SHOW_KEYS, DO_HELP, DO_SETTINGS, DO_QUIT,
+    DO_SHOW_KEYS, DO_HELP, DO_SETTINGS, DO_QUIT, DO_UPDATE,
 } menu_action;
 
 typedef struct {
@@ -166,7 +167,7 @@ typedef struct {
 } menu_item;
 
 enum {
-    ID_ROOT = 0, ID_HEADER = 1, ID_PROBLEM, ID_BUSY, ID_CONFIG_ERROR, ID_CONFLICT = 10,
+    ID_ROOT = 0, ID_HEADER = 1, ID_PROBLEM, ID_BUSY, ID_CONFIG_ERROR, ID_UPDATE, ID_CONFLICT = 10,
     ID_SEP_MODES = 20, ID_MOUSE, ID_HINT, ID_GRID, ID_TYPING, ID_PAUSE, ID_SEP_WINDOWS, ID_SHOW_KEYS, ID_HELP,
     ID_SETTINGS, ID_SEP_QUIT, ID_QUIT,
 };
@@ -225,6 +226,14 @@ static void build_menu(void)
     for (int i = 0; i < m->nconflicts; i++) {
         snprintf(text, sizeof text, "%s is taken by another program", m->conflict_labels[i]);
         add(ID_CONFLICT + i, text, DO_KEYS_PANE, true);
+    }
+    const updater_status *u = updater();
+    if (u->version[0] && (u->state == UPDATER_AVAILABLE || u->state == UPDATER_FAILED)) {
+        snprintf(text, sizeof text, "Update to %s…", u->version);
+        add(ID_UPDATE, text, DO_UPDATE, true);
+    } else if (u->state == UPDATER_DOWNLOADING || u->state == UPDATER_INSTALLING) {
+        snprintf(text, sizeof text, "Updating to %s…", u->version);
+        add(ID_UPDATE, text, DO_NOTHING, false);
     }
     add(ID_SEP_MODES, NULL, DO_NOTHING, true);
 
@@ -326,6 +335,7 @@ static gboolean run_action(gpointer data)
     case DO_HELP: ui_show(UI_WINDOW_HELP); break;
     case DO_SETTINGS: ui_show(UI_WINDOW_SETTINGS); break;
     case DO_QUIT: app_quit(); break;
+    case DO_UPDATE: updater_install(); break;
     }
     return G_SOURCE_REMOVE;
 }
