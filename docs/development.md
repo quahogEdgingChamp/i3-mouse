@@ -6,12 +6,14 @@
 src/keys.c          physical key ids and their names
 src/config.c        the i3-style parser, and config_get/config_edit for the Settings window
 src/engine.c        modes, bindings, motion, hints, grid; portable C, no OS calls
+src/update.c        version numbers and GitHub release documents, for the updaters
 src/platform.h      what a backend implements, and what it calls back
 src/main.c          command line
 src/macos/macos.m   macOS backend: event tap, synthetic mouse events, overlay windows,
                     permission and Secure Input watching, sleep/wake handling
 src/macos/app.h     what the backend offers the Swift UI, and what the UI implements
-src/macos/ui/       Swift: menu bar item, Settings, Help, Welcome, cheat sheet, model
+src/macos/ui/       Swift: menu bar item, Settings, Help, Welcome, cheat sheet, model,
+                    the updater (Updater.swift)
 src/linux/          Linux backend and app (X11):
   app.h             what the backend offers the UI, and what the UI implements
   x11.c             the X connection on the GLib main loop, pointer, log, problems
@@ -24,7 +26,8 @@ src/linux/          Linux backend and app (X11):
   draw.c            every drawing, with cairo: shared by the overlay and Settings
   ui_headless.c     the app without GTK (make UI=0)
   ui/               GTK 4 + libadwaita: app, tray icon, model, config store,
-                    widgets, Settings, Help, Welcome, --render-ui
+                    widgets, Settings, Help, Welcome, --render-ui, the updater
+                    (updater.c)
 tests/              engine, config and naming tests; draw_shots.c renders every
                     drawing to PNG; ui_fake_backend.c runs the Linux UI without X11
 packaging/macos/    Info.plist, the icon renderer
@@ -141,14 +144,43 @@ removes it all, however it ends. Take screenshots inside with
   icon, tray glyphs) to PNG files.
 - `--doctor` prints what the backend sees, also while another copy runs.
 
+## Testing the updaters
+
+Both read the release named in `src/version.h`. `I3M_UPDATE_URL` replaces it
+(and then allows plain http), so a test serves its own:
+
+```sh
+python3 -m http.server --bind 127.0.0.1 8765    # in a folder with latest.json and the files it names
+I3M_UPDATE_URL=http://127.0.0.1:8765/latest.json ./build/i3-mouse      # Linux, in the sandbox
+open --env I3M_UPDATE_URL=http://127.0.0.1:8765/latest.json /Applications/i3-mouse.app   # macOS
+i3-mouse --update                                # check now, install if newer
+```
+
+`latest.json` needs `tag_name` (`v0.3.99`), `html_url` and `assets` with `name`
+and `browser_download_url`. On macOS the disk image must hold an app signed with
+the same certificate as the running one: an ad hoc build (`SIGN=-`) can never
+update, by design. On Linux `I3M_UPDATE_METHOD` (`source`, `package` or `hand`)
+overrides how the copy counts as installed; the package path runs `pkexec`, so
+put a stand-in `pkexec` first in `PATH` that only records its arguments and
+exits with 127 (no agent), 126 (dismissed), 1 (dnf failed) or 0. A copy built
+from a clone runs `make install` there: give it a scratch `PREFIX` in its
+environment, and start it inside the sandbox, so the `--quit` that `make install`
+sends reaches it and not a copy on the real desktop.
+
 ## Releasing
 
-1. Bump `I3M_VERSION` in `src/version.h` and add a section to `CHANGELOG.md`.
+1. Bump `I3M_VERSION` in `src/version.h`, add a section to `CHANGELOG.md` and a
+   `<release>` to `packaging/linux/local.i3mouse.metainfo.xml`.
 2. Commit and push. On Linux, from that commit, `make rpm` builds the Fedora
    package (its `%check` runs the tests and validates the desktop and metainfo
-   files). Copy `build/i3-mouse-VERSION-1.fcNN.x86_64.rpm` into `build/` on the
-   Mac. A clean build in a container needs no packages on the host; run it in a
-   fresh clone, since `make rpm` packages the commit, not the working tree:
+   files) and signs it with `~/.ssh/i3-mouse-release` into `.rpm.sig`: the Linux
+   updater installs only a package with a good signature by that key (its public
+   half is in `src/linux/ui/updater.c`; keep the private one backed up, since a
+   new key means one release that people install by hand). Copy the `.rpm` and
+   its `.sig` into `build/` on the Mac. A clean build in a container needs no
+   packages on the host, but has no key: run `make sign` on the host afterwards.
+   Run it in a fresh clone, since `make rpm` packages the commit, not the
+   working tree:
 
    ```sh
    podman run --rm -v "$PWD:/src:Z" -w /src registry.fedoraproject.org/fedora:NN sh -c \
@@ -156,8 +188,8 @@ removes it all, however it ends. Take screenshots inside with
    ```
 
 3. On the Mac, `make release` builds the DMG and `make dist`'s source tarball,
-   tags `vVERSION`, and uploads both, plus any `build/i3-mouse-VERSION-*.rpm`,
-   as a release on the `origin` remote (Forgejo or Gitea API). The notes are
+   tags `vVERSION`, and uploads both, plus any `build/i3-mouse-VERSION-*.rpm`
+   and its `.sig`, as a release on the `origin` remote (Forgejo or Gitea API). The notes are
    the changelog section and how to install. Credentials come from git's
    credential helper. Run it again to replace the files or add the RPM later.
 4. The public GitHub repository is a push mirror of the Forgejo one: every push
@@ -165,7 +197,8 @@ removes it all, however it ends. Take screenshots inside with
    Forgejo. A mirror doesn't carry releases, so `make release` waits for the tag
    to reach GitHub and makes the same release there with `gh`, which must be
    logged in to the GitHub account. It finds the mirror through the Forgejo API,
-   or from `I3M_GITHUB=OWNER/REPO`.
+   or from `I3M_GITHUB=OWNER/REPO`. The in-app updaters read the GitHub copy,
+   so a release reaches people only once it is there.
 
 ## Robustness notes
 

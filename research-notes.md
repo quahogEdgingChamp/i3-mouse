@@ -193,6 +193,42 @@ Fedora 44: X.Org 21.1.26, kitty 0.47.1, alacritty 0.17.0 (winit 0.30.13), GTK
 - Seeing what a GTK 4 app gets: `GDK_DEBUG=events` works in Fedora's release
   build; GTK 3's prints nothing there. Local test · checked 2026-12-15
 
+## In-app updates · checked 2026-12-15
+Fedora 44 (GLib 2.88, curl 8.18, OpenSSH 10.2, dnf5 5.4.8) and macOS 27.2.1.
+- GitHub's `GET /repos/O/R/releases/latest` wants a User-Agent and allows 60
+  unauthenticated requests an hour per IP; "latest" skips drafts and prereleases.
+  Its assets carry a `digest` ("sha256:…") too. docs.github.com REST getting
+  started and rate limits (fetched 2026-12-15); a real answer read by test_update
+- GLib hands empty subprocess output (g_subprocess_communicate) as GBytes with
+  NULL data, so g_strndup gives NULL: convert with a fallback. Local test (a
+  GLib-CRITICAL from g_strchomp) · checked 2026-12-15
+- `ssh-keygen -Y sign -n NS` / `-Y verify -f allowed_signers -I ID -n NS -s SIG
+  < FILE` signs and checks a file with no new dependency; allowed_signers line:
+  `ID namespaces="NS" ssh-ed25519 AAAA…`. Local test · checked 2026-12-15
+- dnf5 5.4.8 on Fedora 44 upgrades an installed package from a local unsigned RPM
+  with `dnf install -y ./new.rpm` (no gpgcheck for local files). Container test.
+  Fedora 45 may refuse unsigned local RPMs (dnf5 issue #3042): unverified
+- pkexec exits 126 when its prompt is dismissed and 127 when it can't
+  authorize, which includes having no polkit agent (a bare i3 has none).
+  pkexec(1) man page; the app's handling tested with a stand-in pkexec only
+- macOS 27.2.1: a self-signed app (no Team ID) that swaps its own bundle in
+  /Applications with `renamex_np(…, RENAME_SWAP)` gets no App Management prompt
+  and no EPERM; the relaunched copy keeps the Accessibility grant and passes
+  Gatekeeper. Apple's NSUpdateSecurityPolicy page speaks of Team IDs only.
+  Real Mac test (no `kTCCServiceSystemPolicyAppBundles` request in the log)
+- `SecStaticCodeCheckValidityWithErrors(staged, CheckAllArchitectures |
+  StrictValidate | CheckNestedCode, <running app's designated requirement>)`
+  refuses an ad hoc build (errSecCSReqFailed, -67050). Sparkle's
+  SUCodeSigningVerifier does the same check. Real Mac test
+- A URLSession download in a non-sandboxed app carries no quarantine xattr
+  (eclecticlight 2025-12-08: quarantine is opt-in); the staged copy is cleaned
+  of it anyway. Real Mac test: 0 xattrs
+- `open --env VAR=value /Applications/X.app` passes the environment on 27.2.1, and
+  App Transport Security let plain http to 127.0.0.1 through. Over SSH,
+  `i3-mouse --doctor` reports Accessibility "not granted" (sshd is the
+  responsible process): run it as `open -n -W --stdout F app --args --doctor`.
+  Real Mac test
+
 ## Forgejo 15.0.7 · push mirror to GitHub
 - `POST /repos/{owner}/{repo}/push_mirrors` with `use_ssh: true` makes Forgejo
   generate an ed25519 key and return its `public_key`; add that to GitHub as a
