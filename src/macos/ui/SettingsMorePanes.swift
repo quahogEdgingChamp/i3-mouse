@@ -296,6 +296,7 @@ struct AdvancedPane: View {
 
 struct AboutPane: View {
     @Bindable var model: AppModel
+    @Bindable private var updater = Updater.shared
 
     var body: some View {
         VStack(spacing: 6) {
@@ -304,8 +305,10 @@ struct AboutPane: View {
                 .padding(.bottom, 8)
             Text("i3-mouse").font(.system(size: 26, weight: .semibold))
             Text("Version \(String(cString: app_version()))").foregroundStyle(.secondary)
+            updates
+                .padding(.top, 6)
             Text("Keyboard control of the pointer, the i3 way.")
-                .padding(.top, 8)
+                .padding(.top, 14)
             HStack(spacing: 10) {
                 Button("Help") { Windows.shared.show(.help) }
                 Button("Welcome Window") { Windows.shared.show(.welcome) }
@@ -318,6 +321,33 @@ struct AboutPane: View {
                 .padding(.bottom, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var updates: some View {
+        let busy = updater.working || updater.state == .checking
+        return VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                if busy { ProgressView().controlSize(.mini) }
+                Text(updater.statusText)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: 440, minHeight: 18)
+            HStack(spacing: 10) {
+                Button("Check for Updates") { updater.check() }
+                    .disabled(busy)
+                if let v = updater.release?.version {
+                    Button("Update to \(v)") { updater.install() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(busy)
+                }
+            }
+            Toggle("Check for updates automatically", isOn: $updater.automatic)
+                .toggleStyle(.checkbox)
+                .font(.callout)
+        }
     }
 }
 

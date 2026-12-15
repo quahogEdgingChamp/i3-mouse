@@ -2,5 +2,7 @@
 #include "../config.h"
 #include "../engine.h"
 #include "../keys.h"
+#include "../update.h"
+#include "../version.h"
 #include "app.h"
 #include "../platform.h"
