@@ -110,8 +110,9 @@ final class Updater {
             state = .upToDate
             log("update check: up to date")
         case .failure(let why):
-            state = .checkFailed(why)
             log("update check failed: \(why)")
+            // a version found before is still on offer
+            if let release { state = .available(release.version) } else { state = .checkFailed(why) }
         }
     }
 
