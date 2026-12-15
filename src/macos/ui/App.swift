@@ -32,6 +32,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         StatusItem.shared.update()
         migrateOldInstall()
         offerLoginItem()
+        Updater.shared.start()
         if !model.trusted || !UserDefaults.standard.bool(forKey: "onboarded") {
             DispatchQueue.main.async { Windows.shared.show(.welcome) }
         }
@@ -155,6 +156,7 @@ final class MenuActions: NSObject {
     @objc func help() { Windows.shared.show(.help) }
     @objc func welcome() { Windows.shared.show(.welcome) }
     @objc func quit() { NSApp.terminate(nil) }
+    @objc func update() { Updater.shared.install() }
     @objc func mouseMode() { app_enter_mode("normal") }
     @objc func hintMode() { app_enter_mode("hint") }
     @objc func gridMode() { app_enter_mode("grid") }
@@ -262,6 +264,11 @@ final class StatusItem: NSObject, NSMenuDelegate {
         if !model.configError.isEmpty {
             note("Config error: " + model.configError, "i3-mouse keeps the settings that last loaded. Click to open the file.",
                  action: #selector(MenuActions.openConfig))
+        }
+        let updater = Updater.shared
+        if let v = updater.release?.version {
+            if updater.working { add("Updating to \(v)…", nil, enabled: false) }
+            else { add("Update to \(v)…", #selector(MenuActions.update)) }
         }
         menu.addItem(.separator())
 

@@ -4,11 +4,12 @@
 #   make UI=0       Linux: without GTK, no tray icon or windows
 #   make install    Linux: into PREFIX (~/.local), with the desktop file and icons
 #   make dist       build/i3-mouse-VERSION.tar.gz, the source of HEAD
-#   make rpm        Linux: build/i3-mouse-VERSION-1.fcNN.x86_64.rpm (and make dist)
+#   make rpm        Linux: build/i3-mouse-VERSION-1.fcNN.x86_64.rpm (and make dist), signed
+#   make sign       Linux: the RPM's .sig for the in-app updater (key: RELEASE_KEY)
 #   make app        macOS: build/i3-mouse.app, signed
 #   make install    macOS: copy the app to /Applications and open it
 #   make dmg        macOS: build/i3-mouse-VERSION.dmg
-#   make release    macOS: the DMG, the tarball and any build/i3-mouse-VERSION-*.rpm as a
+#   make release    macOS: the DMG, the tarball and any build/i3-mouse-VERSION-*.rpm(.sig) as a
 #                   release on the git remote (Forgejo/Gitea), copied to its GitHub mirror
 #   make shots      render every window; copy the README images into docs/images (Linux: docs/images/linux)
 
@@ -20,7 +21,7 @@ override CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Wshadow -Isrc -Ibuild
 PREFIX  ?= $(HOME)/.local
 VERSION := $(shell sed -n 's/^\#define I3M_VERSION "\(.*\)"/\1/p' src/version.h)
 
-CORE    := src/keys.c src/config.c src/engine.c src/selftest.c
+CORE    := src/keys.c src/config.c src/engine.c src/selftest.c src/update.c
 UNAME   := $(shell uname -s)
 
 # glibc hides POSIX and XSI names (strtok_r, M_SQRT1_2) under strict -std=c11;
@@ -29,7 +30,7 @@ ifeq ($(UNAME),Linux)
 override CFLAGS += -D_DEFAULT_SOURCE
 endif
 
-.PHONY: all test clean app install uninstall dmg release shots icons dist rpm
+.PHONY: all test clean app install uninstall dmg release shots icons dist rpm sign
 
 all: build/i3-mouse
 
@@ -45,11 +46,14 @@ build/default_config.o: src/default_config.c build/default_conf.inc
 # SANITIZE= runs the tests without the sanitizer runtimes (Fedora: libasan, libubsan)
 SANITIZE ?= -fsanitize=address,undefined
 
-TESTS := build/test_engine
+TESTS := build/test_engine build/test_update
 
 build/test_engine: tests/test_engine.c $(CORE) src/*.h build/default_conf.inc | build
 	$(CC) $(CFLAGS) $(SANITIZE) tests/test_engine.c src/keys.c src/config.c \
 	      src/engine.c src/default_config.c -lm -o $@
+
+build/test_update: tests/test_update.c src/update.c src/update.h | build
+	$(CC) $(CFLAGS) $(SANITIZE) tests/test_update.c src/update.c -o $@
 
 ifeq ($(UNAME),Linux)
 ifneq ($(wildcard tests/test_describe.c),)
@@ -81,8 +85,8 @@ ARCHFLAGS := -target $(TARGET)
 SWIFT_SRC := $(wildcard src/macos/ui/*.swift)
 FRAMEWORKS := -framework Cocoa -framework ApplicationServices -framework QuartzCore -framework Carbon \
               -framework IOKit -framework ServiceManagement -framework SwiftUI
-OBJS := build/keys.o build/config.o build/engine.o build/main.o build/selftest.o build/default_config.o \
-        build/macos.o build/ui.o
+OBJS := build/keys.o build/config.o build/engine.o build/main.o build/selftest.o build/update.o \
+        build/default_config.o build/macos.o build/ui.o
 
 APP      := build/i3-mouse.app
 APPDIR   ?= /Applications
@@ -154,7 +158,7 @@ dmg: app
 	@echo "build/i3-mouse-$(VERSION).dmg"
 
 release: dmg dist
-	scripts/release.sh $(wildcard build/i3-mouse-$(VERSION)-*.rpm)
+	scripts/release.sh $(wildcard build/i3-mouse-$(VERSION)-*.rpm build/i3-mouse-$(VERSION)-*.rpm.sig)
 
 shots: build/i3-mouse build/AppIcon.icns
 	./build/i3-mouse --render-ui build/shots
@@ -212,6 +216,9 @@ deps:
 	    echo "                     libxrandr-dev libxext-dev libxfixes-dev libxrender-dev libxcb1-dev \\"; \
 	    echo "                     libxcb-screensaver0-dev libcairo2-dev libpango1.0-dev"; \
 	    echo "  Or build without the windows and tray icon: make UI=0"; exit 1; }
+
+# a copy built here updates itself from here (src/linux/ui/updater.c)
+$(OBJDIR)/linux/ui/updater.o: LINUX_CFLAGS += -DI3M_SOURCE_DIR='"$(CURDIR)"'
 
 $(OBJDIR)/%.o: src/%.c $(HDRS) build/default_conf.inc | build deps
 	@mkdir -p $(dir $@)
@@ -294,4 +301,15 @@ rpm: dist
 	rpmbuild -bb --define "_topdir $(CURDIR)/build/rpm" build/rpm/SPECS/i3-mouse.spec
 	cp build/rpm/RPMS/*/i3-mouse-$(VERSION)-*.rpm build/
 	@ls build/i3-mouse-$(VERSION)-*.rpm
+	@if [ -f "$(RELEASE_KEY)" ]; then $(MAKE) --no-print-directory sign; \
+	 else echo "no $(RELEASE_KEY): not signed, so the in-app updater won't install it (make sign)"; fi
+
+# ---- signatures the in-app updater checks before it installs an RPM
+# (src/linux/ui/updater.c holds the public key). A build in a container has
+# no key: run make sign on the host afterwards.
+RELEASE_KEY ?= $(HOME)/.ssh/i3-mouse-release
+sign:
+	@for f in build/i3-mouse-$(VERSION)-*.rpm; do \
+	    rm -f "$$f.sig"; ssh-keygen -Y sign -q -f "$(RELEASE_KEY)" -n i3-mouse-update "$$f" && echo "$$f.sig"; \
+	done
 endif
