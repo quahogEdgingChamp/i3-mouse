@@ -17,6 +17,7 @@
 #include "model.h"
 #include "shell.h"
 #include "store.h"
+#include "updater.h"
 #include "widgets.h"
 
 static AdwApplication *app;
@@ -169,6 +170,7 @@ static void act_show(GSimpleAction *a, GVariant *p, gpointer d)
 static void act_pause(GSimpleAction *a, GVariant *p, gpointer d) { (void)a; (void)p; (void)d; model_set_paused(true); }
 static void act_resume(GSimpleAction *a, GVariant *p, gpointer d) { (void)a; (void)p; (void)d; model_set_paused(false); }
 static void act_quit(GSimpleAction *a, GVariant *p, gpointer d) { (void)a; (void)p; (void)d; app_quit(); }
+static void act_update(GSimpleAction *a, GVariant *p, gpointer d) { (void)a; (void)p; (void)d; updater_update_now(); }
 
 static const GActionEntry ACTIONS[] = {
     {"mode", act_mode, "s", NULL, NULL, {0}},
@@ -176,6 +178,7 @@ static const GActionEntry ACTIONS[] = {
     {"pause", act_pause, NULL, NULL, NULL, {0}},
     {"resume", act_resume, NULL, NULL, NULL, {0}},
     {"quit", act_quit, NULL, NULL, NULL, {0}},
+    {"update", act_update, NULL, NULL, NULL, {0}},
 };
 
 /* Opening the app again (a second launch, the tray icon) shows something useful. */
@@ -267,6 +270,7 @@ void ui_start(void)
     store_watch();
     icons_install();
     tray_start();
+    updater_start();
     if (model_setup_needed()) ui_show(UI_WINDOW_WELCOME);
     if (show_on_start) {
         g_action_group_activate_action(G_ACTION_GROUP(app), "show", g_variant_new_string(show_on_start));

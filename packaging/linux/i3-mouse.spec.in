@@ -25,6 +25,11 @@ BuildRequires:  pkgconfig(xcb-screensaver)
 BuildRequires:  desktop-file-utils
 BuildRequires:  libappstream-glib
 Requires:       hicolor-icon-theme
+# the in-app updater: curl reads releases, ssh-keygen checks the package's
+# signature, pkexec asks for the password dnf needs
+Requires:       curl
+Requires:       openssh
+Recommends:     polkit
 
 %description
 i3-mouse stays out of the way until you press its shortcut. Then the keys drive

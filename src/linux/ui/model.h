@@ -64,6 +64,8 @@ typedef struct {
     bool          cheat_sheet_on_enter;   /* show the keys when a mode starts */
     bool          onboarded;              /* the Welcome window was closed once */
     settings_pane settings_pane;          /* the pane Settings opens on */
+    bool          check_updates;          /* look for a newer version daily; default on */
+    int64_t       last_update_check;      /* when a check last got an answer, Unix seconds; 0: never */
 } model_prefs;
 
 typedef struct {
@@ -173,6 +175,8 @@ bool model_cheat_sheet_on_enter(void);
 void model_set_cheat_sheet_on_enter(bool on);
 void model_set_settings_pane(settings_pane pane);
 void model_set_onboarded(bool done);
+void model_set_check_updates(bool on);
+void model_set_last_update_check(int64_t when);
 const char   *model_pane_name(settings_pane pane);           /* "general", ..., "about" */
 settings_pane model_pane_from_name(const char *name);        /* PANE_COUNT when unknown */
 
