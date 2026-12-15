@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+- **Update button.** A minute after it starts and once a day, i3-mouse looks for
+  a newer release; the menu bar or tray menu then offers **Update to X.Y.Z…**,
+  and one click installs it and restarts. **Settings › About** shows what the
+  last check found, checks now and turns the daily check off;
+  `i3-mouse --update` does the same from a terminal. On macOS the new app must
+  be signed with the same certificate as the old one; on Linux the Fedora
+  package must carry the release signature, and a copy built from a git clone
+  is pulled and built again.
+
 ### Fixed
 - **Scrolling works in kitty on Linux.** kitty 0.46 to 0.49 ignores the wheel
   buttons that XTest sends whenever a mouse with smooth scrolling is plugged in,
