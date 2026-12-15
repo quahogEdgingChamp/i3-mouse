@@ -62,6 +62,7 @@ static void G_GNUC_PRINTF(2, 3) fail(updater_state s, const char *fmt, ...)
     install_when_known = false;
     U.state = s;
     model_changed();
+    if (s == UPDATER_FAILED) ui_show_settings(PANE_ABOUT);   /* someone asked for it: say why it didn't happen */
 }
 
 /* ---------------------------------------------------------------- commands */
