@@ -2,8 +2,9 @@
  * GLib main context: the X connection is a GSource, ticks are a timeout and
  * signals come through g_unix_signal_add, so the GTK user interface runs the
  * same loop (app.h). Keys come from grabs (keyboard.c), XTest moves and
- * clicks, override-redirect ARGB windows draw the overlay (overlay.c), and
- * session.c lets go of the keyboard for sleep and screen lockers.
+ * clicks, wheel.c scrolls, override-redirect ARGB windows draw the overlay
+ * (overlay.c), and session.c lets go of the keyboard for sleep and screen
+ * lockers.
  *
  * The engine works in points, X in device pixels: points are pixels divided
  * by Xft.dpi / 96, the scale GTK and most toolkits use. */
@@ -33,7 +34,6 @@
 
 #define TICK_MS     8         /* ~120 Hz */
 #define SYNC_TICKS  12        /* held keys are re-read every 12th tick, ~10 times a second */
-#define SCROLL_STEP 40.0      /* points per wheel click */
 #define LOG_MAX     (1024 * 1024)
 
 Display *xdpy;
@@ -318,6 +318,7 @@ void plat_move(double x, double y, unsigned buttons, unsigned mods)
     (void)buttons; (void)mods;
     if (!xdpy || x_keys_only) return;
     XTestFakeMotionEvent(xdpy, -1, (int)lround(x * scale), (int)lround(y * scale), CurrentTime);
+    wheel_pointer_used();
     XFlush(xdpy);
 }
 
@@ -332,31 +333,7 @@ void plat_button(int button, bool down, int clicks, double x, double y, unsigned
     cursor_px(&cx, &cy);
     if (cx != px || cy != py) XTestFakeMotionEvent(xdpy, -1, px, py, CurrentTime);
     XTestFakeButtonEvent(xdpy, BTN[button], down, CurrentTime);
-    XFlush(xdpy);
-}
-
-static double scroll_ax, scroll_ay;   /* points not yet sent as a wheel click */
-
-static void wheel(unsigned button, int n)
-{
-    for (int i = 0; i < n; i++) {
-        XTestFakeButtonEvent(xdpy, button, True, CurrentTime);
-        XTestFakeButtonEvent(xdpy, button, False, CurrentTime);
-    }
-}
-
-void plat_scroll(double dx, double dy, unsigned mods)
-{
-    (void)mods;
-    if (!xdpy || x_keys_only) return;
-    scroll_ax += dx;
-    scroll_ay += dy;
-    int nx = (int)(scroll_ax / SCROLL_STEP), ny = (int)(scroll_ay / SCROLL_STEP);
-    if (!nx && !ny) return;
-    scroll_ax -= nx * SCROLL_STEP;
-    scroll_ay -= ny * SCROLL_STEP;
-    wheel(ny > 0 ? 5 : 4, abs(ny));   /* 4 up, 5 down, 6 left, 7 right */
-    wheel(nx > 0 ? 7 : 6, abs(nx));
+    wheel_pointer_used();
     XFlush(xdpy);
 }
 

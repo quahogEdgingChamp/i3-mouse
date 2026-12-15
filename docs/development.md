@@ -16,6 +16,7 @@ src/linux/          Linux backend and app (X11):
   app.h             what the backend offers the UI, and what the UI implements
   x11.c             the X connection on the GLib main loop, pointer, log, problems
   keyboard.c        grabs, conflicts, pause, excluded apps, key capture, idle limit
+  wheel.c           wheel clicks, through a real pointer's scroll axes
   overlay.c         ring, hints, grid and cheat sheet windows
   session.c         sleep, lock screen, screen savers and lockers
   doctor.c          i3-mouse --doctor

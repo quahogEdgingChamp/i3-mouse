@@ -222,6 +222,9 @@ int app_doctor(void)
         compositor();
         monitors();
         window_manager();
+        char wheel[160];
+        wheel_describe(wheel, sizeof wheel);
+        printf(LABEL "%s\n", "Scrolling", wheel);
     }
 
     char copy[128];
