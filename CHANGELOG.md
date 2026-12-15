@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Scrolling works in kitty on Linux.** kitty 0.46 to 0.49 ignores the wheel
+  buttons that XTest sends whenever a mouse with smooth scrolling is plugged in,
+  which is nearly always. Each wheel click now goes out through the scroll axis
+  of a real mouse, the way that mouse's own wheel does, so every app takes it:
+  checked in kitty, alacritty, konsole, urxvt and GTK 3 and 4 apps.
+  `i3-mouse --doctor` says which way scrolling goes out.
+- **A tap of a scroll key always scrolls**, by one click at least. A tap right
+  after scrolling the other way, or right after moving the pointer, sometimes
+  did nothing on Linux.
+
 ## [0.3.0] - 2026-12-05
 
 i3-mouse comes to Linux: the same app for i3 and any other X11 desktop, with a

@@ -159,6 +159,40 @@ glib 2.88.4, gtk4 4.22.5, libadwaita 1.9.4, cairo 1.18.6, pango 1.57.1.
   desktop services (portals, ksecretd) with the real DISPLAY: give it a config with
   no service folders (verified).
 
+## X11 scrolling · checked 2026-12-15
+Fedora 44: X.Org 21.1.26, kitty 0.47.1, alacritty 0.17.0 (winit 0.30.13), GTK
+4.22.5 and 3.24.52, Qt 6 (konsole), a libinput USB mouse.
+- kitty 0.46-0.49 drops core buttons 4-7 whenever any enabled slave pointer has
+  an XI2 scroll class: XTest wheel clicks (xdotool, warpd, us) do nothing.
+  glfw/x11_window.c:2135-2138 at v0.47.1 (`if (!num_scroll_devices)`); kitty #9958;
+  fixed in 0.50.0 (changelog, 2026-11-03). Real desktop test · checked 2026-12-15
+- An Xvfb sandbox has no pointer with scroll axes, so the bug and the fix only
+  show on a real desktop; `i3-mouse --doctor` names the device scrolling uses.
+- XTest takes XI1 device events for any device (`XTestFakeDeviceMotionEvent` on
+  a real mouse), and a relative step of its scroll axis comes out like that
+  mouse's wheel: XI2 smooth-scroll motion, plus buttons 4-7 flagged
+  XIPointerEmulated for core clients. Xext/xtest.c, dix/getevents.c 21.1.26;
+  raw events checked on the real server · checked 2026-12-15
+- X.Org bug: an XTest device motion whose first axis is not 0 arrives as 0
+  (xtest.c stores values at `valuators[base + k]`, `valuator_mask_set_range`
+  reads `valuators[i - first]`). Send from axis 0 with 0 for the rest: a raw
+  event showed `[3]=0.0` for -600 before, `-600.0` after · checked 2026-12-15
+- Clients measure scroll from the last axis value and forget it: GTK 3 and 4 on
+  XI_Enter and DeviceChanged, kitty on LeaveNotify and non-grab FocusOut; the
+  first event after that only sets it. A step of 0 first absorbs that. GTK 3
+  makes a 0,0 delta a scroll-stop (`is_stop`); GTK 4 makes it a value120 0 for
+  a mouse. gdkdevicemanager-xi2.c 3.24.52 / 4.22.5 · checked 2026-12-15
+- Qt 6 re-reads the axis with XIQueryDevice on a DeviceChanged SlaveSwitch, so
+  clicks the server took in before that read are lost; wait ~40 ms after the
+  step that switches devices. `QT_FORCE_STDERR_LOGGING=1
+  QT_LOGGING_RULES=qt.qpa.input.events=true` logs "scrolling device N moved
+  from ... to ...". Real desktop test · checked 2026-12-15
+- winit 0.30.13 re-reads the axes on XI_Enter and skips only XIPointerEmulated
+  buttons, so alacritty takes both XTest buttons and device steps.
+  event_processor.rs:1063, 1141-1166 · checked 2026-12-15
+- Seeing what a GTK 4 app gets: `GDK_DEBUG=events` works in Fedora's release
+  build; GTK 3's prints nothing there. Local test · checked 2026-12-15
+
 ## Forgejo 15.0.7 · push mirror to GitHub
 - `POST /repos/{owner}/{repo}/push_mirrors` with `use_ssh: true` makes Forgejo
   generate an ed25519 key and return its `public_key`; add that to GitHub as a
