@@ -7,6 +7,7 @@
 #include "../describe.h"
 #include "settings_panes.h"
 #include "store.h"
+#include "updater.h"
 
 #define MAX_ROWS 160
 
@@ -521,6 +522,86 @@ static GtkWidget *label_new(const char *text, const char *css_class)
     return l;
 }
 
+/* Updates: what the last check found, and the buttons for it. */
+typedef struct {
+    GtkWidget *status, *check, *update, *command_box, *command, *automatic;
+} update_box;
+
+static void update_follow(gpointer data)
+{
+    update_box *u = data;
+    const updater_status *s = updater();
+    gtk_label_set_text(GTK_LABEL(u->status), updater_status_line());
+    gtk_widget_set_sensitive(u->check, !updater_busy());
+    bool offer = s->version[0] && (s->state == UPDATER_AVAILABLE || s->state == UPDATER_FAILED);
+    if (offer) {
+        g_autofree char *label = g_strdup_printf(s->method == UPDATER_BY_HAND ? "Get %s" : "Update to %s", s->version);
+        gtk_button_set_label(GTK_BUTTON(u->update), label);
+    }
+    gtk_widget_set_visible(u->update, offer);
+    gtk_widget_set_visible(u->command_box, s->command[0] != 0);
+    gtk_label_set_text(GTK_LABEL(u->command), s->command);
+    if (gtk_check_button_get_active(GTK_CHECK_BUTTON(u->automatic)) != updater_auto())
+        gtk_check_button_set_active(GTK_CHECK_BUTTON(u->automatic), updater_auto());
+}
+
+static void check_now(GtkButton *b, gpointer data) { (void)b; (void)data; updater_check(); }
+static void update_now(GtkButton *b, gpointer data) { (void)b; (void)data; updater_install(); }
+
+static void copy_command(GtkButton *b, gpointer data)
+{
+    (void)data;
+    gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(b)), updater()->command);
+    settings_toast(GTK_WIDGET(b), "Copied");
+}
+
+static void automatic_toggled(GtkCheckButton *c, gpointer data)
+{
+    (void)data;
+    updater_set_auto(gtk_check_button_get_active(c));
+}
+
+static GtkWidget *update_box_new(void)
+{
+    update_box *u = g_new0(update_box, 1);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    g_object_set_data_full(G_OBJECT(box), "i3m-update", u, g_free);
+    gtk_widget_set_margin_top(box, 18);
+
+    u->status = label_new("", "dim-label");
+    gtk_label_set_selectable(GTK_LABEL(u->status), TRUE);
+    gtk_box_append(GTK_BOX(box), u->status);
+
+    GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_widget_set_halign(buttons, GTK_ALIGN_CENTER);
+    u->check = settings_button_new(buttons, "Check for Updates", G_CALLBACK(check_now), NULL);
+    u->update = settings_button_new(buttons, "Update", G_CALLBACK(update_now), NULL);
+    gtk_widget_add_css_class(u->update, "suggested-action");
+    gtk_box_append(GTK_BOX(box), buttons);
+
+    /* when only a terminal can finish: the command, to copy */
+    u->command_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_set_halign(u->command_box, GTK_ALIGN_CENTER);
+    u->command = gtk_label_new("");
+    gtk_label_set_selectable(GTK_LABEL(u->command), TRUE);
+    gtk_label_set_wrap(GTK_LABEL(u->command), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(u->command), PANGO_WRAP_CHAR);
+    gtk_widget_add_css_class(u->command, "monospace");
+    gtk_box_append(GTK_BOX(u->command_box), u->command);
+    settings_button_new(u->command_box, "Copy", G_CALLBACK(copy_command), NULL);
+    gtk_box_append(GTK_BOX(box), u->command_box);
+
+    u->automatic = gtk_check_button_new_with_label("Check for updates automatically");
+    gtk_widget_set_halign(u->automatic, GTK_ALIGN_CENTER);
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(u->automatic), updater_auto());
+    g_signal_connect(u->automatic, "toggled", G_CALLBACK(automatic_toggled), NULL);
+    gtk_box_append(GTK_BOX(box), u->automatic);
+
+    update_follow(u);
+    model_listen_widget(box, update_follow, u);
+    return box;
+}
+
 void settings_about_pane(settings_page *p)
 {
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -549,6 +630,7 @@ void settings_about_pane(settings_page *p)
     settings_button_new(buttons, "Help", G_CALLBACK(settings_open_help), NULL);
     settings_button_new(buttons, "Welcome window", G_CALLBACK(settings_open_welcome), NULL);
     gtk_box_append(GTK_BOX(top), buttons);
+    gtk_box_append(GTK_BOX(top), update_box_new());
     gtk_box_append(GTK_BOX(box), top);
 
     gtk_box_append(GTK_BOX(box), label_new("Ideas from warpd, keynav and Vimium.", "caption"));

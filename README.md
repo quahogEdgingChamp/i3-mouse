@@ -122,6 +122,27 @@ the tray. Press `Super+M`.
 - `make rpm` builds a Fedora package, `make UI=0` a version without windows or tray
   icon (keys and the config file only).
 
+### Updating
+
+i3-mouse looks for a newer release a minute after it starts and then once a day
+(**Settings › About** turns that off, or checks now). When there is one, the menu
+bar or tray menu offers **Update to X.Y.Z…**: one click installs it and restarts
+i3-mouse. `i3-mouse --update` does the same from a terminal or a key binding.
+
+- **macOS:** it downloads the disk image, checks that the new app is signed with
+  the same certificate as the one you have, puts it in place of the old one and
+  opens it. The Accessibility permission stays. A copy you build yourself is signed
+  with your own certificate, so it takes only updates signed with that one too.
+- **Linux, the Fedora package:** it downloads the new package, checks its
+  signature, and installs it with `dnf`, which asks for your password. Without a
+  password prompt (a bare i3 has one only if you run a polkit agent, such as
+  `lxpolkit`), Settings › About shows the command to run in a terminal instead.
+- **Linux, built from a git clone:** it runs `git pull` and `make install` in the
+  folder it was built from, and leaves the folder alone if it has changes that
+  aren't committed.
+
+Versions before 0.3.1 have no Update button: install 0.3.1 by hand once.
+
 ## Quick start
 
 | Keys | Does |
