@@ -11,6 +11,12 @@
 #define MAX_HINTS   1024
 #define GRID_DEPTH  32
 
+#ifdef _WIN32
+#define SEP "\\"
+#else
+#define SEP "/"
+#endif
+
 typedef struct {
     config   cfg;
     char     path[1024];
@@ -67,12 +73,12 @@ bool engine_find_config(char *out, int outlen)
     char cand[2][1024];
     int n = 0;
     const char *xdg = getenv("XDG_CONFIG_HOME");
-    if (xdg && *xdg) snprintf(cand[n++], sizeof cand[0], "%s/i3-mouse/config", xdg);
+    if (xdg && *xdg) snprintf(cand[n++], sizeof cand[0], "%s" SEP "i3-mouse" SEP "config", xdg);
     const char *home = getenv("HOME");
 #ifdef _WIN32
     if (!home) home = getenv("USERPROFILE");
 #endif
-    if (home) snprintf(cand[n++], sizeof cand[0], "%s/.config/i3-mouse/config", home);
+    if (home) snprintf(cand[n++], sizeof cand[0], "%s" SEP ".config" SEP "i3-mouse" SEP "config", home);
     for (int i = 0; i < n; i++) {
         FILE *f = fopen(cand[i], "r");
         if (f) {
@@ -84,7 +90,7 @@ bool engine_find_config(char *out, int outlen)
     return false;
 }
 
-static char *read_file(const char *path)
+static char *read_file(const char *path, size_t *length)
 {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
@@ -101,14 +107,19 @@ static char *read_file(const char *path)
     }
     fclose(f);
     if (buf) buf[len] = 0;
+    *length = len;
     return buf;
 }
 
 static bool load(const char *path, config *out, char *err, int errlen)
 {
     if (!path || !*path) return config_parse(config_default_text(), out, err, errlen);
-    char *text = read_file(path);
-    if (!text) { snprintf(err, (size_t)errlen, "cannot read the file"); return false; }
+    size_t len = 0;
+    char *data = read_file(path, &len);
+    if (!data) { snprintf(err, (size_t)errlen, "cannot read the file"); return false; }
+    char *text = config_decode(data, len);
+    free(data);
+    if (!text) { snprintf(err, (size_t)errlen, "out of memory"); return false; }
     bool ok = config_parse(text, out, err, errlen);
     free(text);
     return ok;
@@ -222,6 +233,12 @@ static void warp(double x, double y)
 
 /* ---------------------------------------------------------------- hints */
 
+/* The distance between hints on a display, in its coordinates. */
+static double spacing_on(prect s, double points)
+{
+    return points * plat_scale(s.x + s.w / 2, s.y + s.h / 2);
+}
+
 static void hints_build(void)
 {
     prect s[MAX_SCREENS];
@@ -234,8 +251,9 @@ static void hints_build(void)
     for (;;) {
         total = 0;
         for (int i = 0; i < n; i++) {
-            int cols = (int)fmax(1, floor(s[i].w / spacing));
-            int rows = (int)fmax(1, floor(s[i].h / spacing));
+            double gap = spacing_on(s[i], spacing);
+            int cols = (int)fmax(1, floor(s[i].w / gap));
+            int rows = (int)fmax(1, floor(s[i].h / gap));
             total += cols * rows;
         }
         if (total <= cap || total <= n) break;
@@ -246,8 +264,9 @@ static void hints_build(void)
 
     E.nhints = 0;
     for (int i = 0; i < n; i++) {
-        int cols = (int)fmax(1, floor(s[i].w / spacing));
-        int rows = (int)fmax(1, floor(s[i].h / spacing));
+        double gap = spacing_on(s[i], spacing);
+        int cols = (int)fmax(1, floor(s[i].w / gap));
+        int rows = (int)fmax(1, floor(s[i].h / gap));
         double cw = s[i].w / cols, ch = s[i].h / rows;
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols && E.nhints < MAX_HINTS; c++) {
@@ -485,6 +504,7 @@ static void nudge(cmd_type t, int dir)
     double m = multiplier(false, false);
     if (t == CMD_MOVE) {
         sync_cursor();
+        m *= plat_scale(E.x, E.y);
         warp(E.x + dx * E.cfg.step * m, E.y + dy * E.cfg.step * m);
     } else {
         double s = E.cfg.scroll_step * m * (E.cfg.scroll_invert ? -1 : 1);
@@ -527,7 +547,8 @@ void engine_tick(double now)
     held_vector(CMD_MOVE, &vx, &vy, &fast, &slow);
     if (vx || vy) {
         double t = now - E.move_t0;
-        double v = fmin(E.cfg.max_speed, E.cfg.speed + E.cfg.acceleration * t) * multiplier(fast, slow);
+        double v = fmin(E.cfg.max_speed, E.cfg.speed + E.cfg.acceleration * t) * multiplier(fast, slow) *
+                   plat_scale(E.x, E.y);
         warp(E.x + vx * v * dt, E.y + vy * v * dt);
     }
     held_vector(CMD_SCROLL, &vx, &vy, &fast, &slow);

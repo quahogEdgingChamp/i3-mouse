@@ -642,6 +642,54 @@ static void spaces(sbuf *b, size_t n)
     while (n--) put(b, " ", 1);
 }
 
+static size_t put_utf8(char *out, uint32_t c)
+{
+    if (c < 0x80) { out[0] = (char)c; return 1; }
+    if (c < 0x800) { out[0] = (char)(0xc0 | c >> 6); out[1] = (char)(0x80 | (c & 0x3f)); return 2; }
+    if (c < 0x10000) {
+        out[0] = (char)(0xe0 | c >> 12);
+        out[1] = (char)(0x80 | (c >> 6 & 0x3f));
+        out[2] = (char)(0x80 | (c & 0x3f));
+        return 3;
+    }
+    out[0] = (char)(0xf0 | c >> 18);
+    out[1] = (char)(0x80 | (c >> 12 & 0x3f));
+    out[2] = (char)(0x80 | (c >> 6 & 0x3f));
+    out[3] = (char)(0x80 | (c & 0x3f));
+    return 4;
+}
+
+char *config_decode(const char *data, size_t len)
+{
+    const unsigned char *d = (const unsigned char *)data;
+    bool le = len >= 2 && d[0] == 0xff && d[1] == 0xfe, be = len >= 2 && d[0] == 0xfe && d[1] == 0xff;
+    if (!le && !be) {
+        size_t skip = len >= 3 && d[0] == 0xef && d[1] == 0xbb && d[2] == 0xbf ? 3 : 0;
+        char *out = malloc(len - skip + 1);
+        if (!out) return NULL;
+        memcpy(out, data + skip, len - skip);
+        out[len - skip] = 0;
+        return out;
+    }
+    char *out = malloc(len / 2 * 3 + 1);       /* a UTF-16 unit is at most three bytes of UTF-8 */
+    if (!out) return NULL;
+    size_t n = 0;
+    for (size_t i = 2; i + 1 < len; i += 2) {
+        uint32_t c = le ? d[i] | (uint32_t)d[i + 1] << 8 : d[i + 1] | (uint32_t)d[i] << 8;
+        if (c >= 0xd800 && c < 0xdc00 && i + 3 < len) {
+            uint32_t lo = le ? d[i + 2] | (uint32_t)d[i + 3] << 8 : d[i + 3] | (uint32_t)d[i + 2] << 8;
+            if (lo >= 0xdc00 && lo < 0xe000) {
+                c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
+                i += 2;
+            }
+        }
+        if (c >= 0xd800 && c < 0xe000) c = 0xfffd;   /* half a pair */
+        n += put_utf8(out + n, c);
+    }
+    out[n] = 0;
+    return out;
+}
+
 /* The line `l` with its value replaced, keeping a following comment in its column. */
 static void put_replaced(sbuf *b, const cline *l, size_t ke, size_t vs, size_t ve, const char *value)
 {
@@ -654,6 +702,8 @@ static void put_replaced(sbuf *b, const cline *l, size_t ke, size_t vs, size_t v
         size_t gap = old_gap + oldv > newv ? old_gap + oldv - newv : 1;
         spaces(b, gap < 1 ? 1 : gap);
         put(b, l->text + cend, l->len - cend);
+    } else if (l->len && l->text[l->len - 1] == '\r') {
+        put(b, "\r", 1);                       /* a file with Windows line ends keeps them */
     }
 }
 
@@ -679,6 +729,8 @@ char *config_edit(const char *text, const char *key, const char *const *values, 
 
     sbuf b = {0};
     int used = 0;
+    const char *first_nl = strchr(text, '\n');
+    const char *eol = first_nl && first_nl > text && first_nl[-1] == '\r' ? "\r\n" : "\n";
     /* a new line copies the indentation and spacing of the last existing one */
     char indent[64] = "", gap[64] = " ";
     if (last >= 0) {
@@ -694,7 +746,7 @@ char *config_edit(const char *text, const char *key, const char *const *values, 
                            (last < 0 && first_mode >= 0 && i == first_mode) ||
                            (last < 0 && first_mode < 0 && i == n);
         if (insert_here) {
-            if (i == n && b.len && b.buf[b.len - 1] != '\n') put(&b, "\n", 1);
+            if (i == n && b.len && b.buf[b.len - 1] != '\n') puts_(&b, eol);
             for (; used < nvalues; used++) {
                 puts_(&b, indent);
                 for (int w = 0; w < nw; w++) {
@@ -703,7 +755,7 @@ char *config_edit(const char *text, const char *key, const char *const *values, 
                 }
                 puts_(&b, gap);
                 puts_(&b, values[used]);
-                put(&b, "\n", 1);
+                puts_(&b, eol);
             }
         }
         if (i == n) break;

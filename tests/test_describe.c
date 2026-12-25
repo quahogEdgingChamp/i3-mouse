@@ -5,6 +5,12 @@
 
 #include "../src/linux/describe.h"
 
+#ifdef _WIN32
+#define SUPER "Win"        /* the same key, by the name printed on it there */
+#else
+#define SUPER "Super"
+#endif
+
 static int failures, checks;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; \
     fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -82,8 +88,8 @@ static void test_keys(void)
     CHECK_STR(describe_key(KEY_RCTRL), "Right Ctrl");
     CHECK_STR(describe_key(KEY_LALT), "Left Alt");
     CHECK_STR(describe_key(KEY_RALT), "Right Alt");
-    CHECK_STR(describe_key(KEY_LSUPER), "Left Super");
-    CHECK_STR(describe_key(KEY_RSUPER), "Right Super");
+    CHECK_STR(describe_key(KEY_LSUPER), "Left " SUPER);
+    CHECK_STR(describe_key(KEY_RSUPER), "Right " SUPER);
 
     /* every real key has a label, and nothing else is NULL or empty */
     for (int k = 0; k <= KEY_COUNT + 1; k++) {
@@ -98,10 +104,10 @@ static void test_keys(void)
 static void test_chords(void)
 {
     CHECK_STR(chord(KEY_M, 0), "M");
-    CHECK_STR(chord(KEY_M, MOD_SUPER), "Super+M");
-    CHECK_STR(chord(KEY_M, MOD_SUPER | MOD_SHIFT), "Super+Shift+M");
+    CHECK_STR(chord(KEY_M, MOD_SUPER), SUPER "+M");
+    CHECK_STR(chord(KEY_M, MOD_SUPER | MOD_SHIFT), SUPER "+Shift+M");
     CHECK_STR(chord(KEY_ESCAPE, MOD_ALT | MOD_CTRL), "Ctrl+Alt+Esc");
-    CHECK_STR(chord(KEY_ESCAPE, MOD_SHIFT | MOD_ALT | MOD_CTRL | MOD_SUPER), "Super+Ctrl+Alt+Shift+Esc");
+    CHECK_STR(chord(KEY_ESCAPE, MOD_SHIFT | MOD_ALT | MOD_CTRL | MOD_SUPER), SUPER "+Ctrl+Alt+Shift+Esc");
     CHECK_STR(chord(KEY_O, MOD_SHIFT), "Shift+O");
     CHECK_STR(chord(KEY_SPACE, MOD_CTRL), "Ctrl+Space");
 
@@ -111,7 +117,7 @@ static void test_chords(void)
     CHECK_STR(chord(KEY_SEMICOLON, MOD_SHIFT), ":");
     CHECK_STR(chord(KEY_EQUAL, MOD_SHIFT), "+");
     CHECK_STR(chord(KEY_MINUS, MOD_SHIFT), "_");
-    CHECK_STR(chord(KEY_SLASH, MOD_SUPER | MOD_SHIFT), "Super+?");
+    CHECK_STR(chord(KEY_SLASH, MOD_SUPER | MOD_SHIFT), SUPER "+?");
     CHECK_STR(chord(KEY_SLASH, 0), "/");
     CHECK_STR(chord(KEY_2, MOD_SHIFT), "Shift+2");
 
@@ -119,7 +125,7 @@ static void test_chords(void)
     char small[6];
     describe_chord(KEY_M, MOD_SUPER | MOD_SHIFT, small, sizeof small);
     CHECK(strlen(small) < sizeof small);
-    CHECK(!strncmp(small, "Super", strlen(small)));
+    CHECK(!strncmp(small, SUPER "+Shift", strlen(small)));
     char one[1] = {'x'};
     describe_chord(KEY_M, 0, one, sizeof one);
     CHECK(one[0] == '\0');
@@ -131,7 +137,7 @@ static void test_parts(void)
     char p[DESCRIBE_MAX_PARTS][32];
     int n = describe_chord_parts(KEY_M, MOD_SUPER | MOD_SHIFT, p, DESCRIBE_MAX_PARTS);
     CHECK(n == 3);
-    CHECK_STR(p[0], "Super");
+    CHECK_STR(p[0], SUPER);
     CHECK_STR(p[1], "Shift");
     CHECK_STR(p[2], "M");
 
@@ -145,7 +151,7 @@ static void test_parts(void)
 
     n = describe_chord_parts(KEY_A, MOD_SUPER | MOD_CTRL | MOD_ALT | MOD_SHIFT, p, DESCRIBE_MAX_PARTS);
     CHECK(n == 5);
-    CHECK_STR(p[0], "Super");
+    CHECK_STR(p[0], SUPER);
     CHECK_STR(p[1], "Ctrl");
     CHECK_STR(p[2], "Alt");
     CHECK_STR(p[3], "Shift");
@@ -192,7 +198,7 @@ static void test_modifiers(void)
     CHECK_STR(describe_modifier(MOD_SHIFT), "Shift");
     CHECK_STR(describe_modifier(MOD_CTRL), "Ctrl");
     CHECK_STR(describe_modifier(MOD_ALT), "Alt");
-    CHECK_STR(describe_modifier(MOD_SUPER), "Super");
+    CHECK_STR(describe_modifier(MOD_SUPER), SUPER);
     CHECK_STR(describe_modifier(MOD_SHIFT | MOD_ALT), "None");
 }
 
@@ -261,7 +267,7 @@ static void test_rows_default(void)
     if (back) {
         CHECK(back->nkeys == 4 && back->nmore == 0);
         CHECK_STR(back->keys[0], "Esc");
-        CHECK_STR(back->keys[3], "Super+M");
+        CHECK_STR(back->keys[3], SUPER "+M");
         CHECK_STR(back->group, "Modes");
     }
     const describe_row *help = find_row(rows, n, "Show these keys");
@@ -360,10 +366,10 @@ static void test_activation(void)
     unsigned mods = 0;
     CHECK(describe_activation(c, "normal", &k, &mods));
     CHECK(k == KEY_M && mods == MOD_SUPER);
-    CHECK_STR(chord(k, mods), "Super+M");
+    CHECK_STR(chord(k, mods), SUPER "+M");
     CHECK(describe_activation(c, "hint", &k, &mods));
     CHECK(k == KEY_M && mods == (MOD_SUPER | MOD_SHIFT));
-    CHECK_STR(chord(k, mods), "Super+Shift+M");
+    CHECK_STR(chord(k, mods), SUPER "+Shift+M");
 
     k = KEY_Q;
     mods = 99;
