@@ -55,7 +55,7 @@ for f in "$@"; do
         *-x64.exe)
             windows="
 
-**Windows** 10 (version 1903) or later, or 11, 64-bit: download `$(basename "$f")`
+**Windows** 10 (version 1903) or later, or 11, 64-bit: download \`$(basename "$f")\`
 and open it. Windows may say it protected your PC, since the program has no paid
 signature: click **More info**, then **Run anyway**. **Install** in the welcome window
 puts it in your Programs folder and the Start menu." ;;

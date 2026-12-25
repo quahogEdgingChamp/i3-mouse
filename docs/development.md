@@ -248,7 +248,8 @@ key made for the test, and sign the download with the other half.
    credential helper. Run it again to replace the files or add the RPM later.
 4. The public GitHub repository is a push mirror of the Forgejo one: every push
    to Forgejo goes on to GitHub, commits and tags alike, so push only to
-   Forgejo. A mirror doesn't carry releases, so `make release` waits for the tag
+   Forgejo, from every machine: work pushed to GitHub alone never comes back,
+   and the mirror's next sync puts Forgejo's older state over it. A mirror doesn't carry releases, so `make release` waits for the tag
    to reach GitHub and makes the same release there with `gh`, which must be
    logged in to the GitHub account. It finds the mirror through the Forgejo API,
    or from `I3M_GITHUB=OWNER/REPO`. The in-app updaters read the GitHub copy,

@@ -288,6 +288,10 @@ program with a window of its own; `make test-input` repeats most of them.
 - `sync_on_commit` does not carry a branch deletion: a branch deleted on Forgejo
   stayed on GitHub until `POST …/push_mirrors-sync` (or the 8 h interval).
   Local test · checked 2026-12-15
+- It goes one way: commits and a tag pushed straight to GitHub (0.4.0) never
+  appeared on Forgejo. To repair, fetch them from GitHub and push branch and tag
+  to Forgejo with one `git push --atomic`, before the next sync. Done 2026-12-25;
+  that a sync would have overwritten them is unverified (repaired before it ran)
 - A release asset downloads from its `browser_download_url` with basic auth;
   `GET .../releases/{id}/assets/{id}` returns the asset's JSON, not the file.
   Local test · checked 2026-12-05
