@@ -28,10 +28,23 @@ src/linux/          Linux backend and app (X11):
   ui/               GTK 4 + libadwaita: app, tray icon, model, config store,
                     widgets, Settings, Help, Welcome, --render-ui, the updater
                     (updater.c)
+src/windows/        Windows backend and app (Win32, GDI+):
+  app.h             what the backend offers the UI, and what the UI implements
+  sdk.h             windows.h without the macros that clash with keys.h
+  win.c             the engine's thread, displays, pointer, wheel, sleep and lock, log
+  keyboard.c        the keyboard hook, which modifiers the apps see, excluded apps
+  overlay.c         layered windows: ring, hints, grid, cheat sheet
+  draw.c            every drawing, with GDI+: shared by the overlay and Settings
+  doctor.c          i3-mouse --doctor
+  ui/               view.c and parts.c, the drawn windows and what a page is made of;
+                    access.c, what screen readers see of them; model, config store,
+                    Settings, Help, Welcome, tray, updater, install.c, --render-ui
 tests/              engine, config and naming tests; draw_shots.c renders every
-                    drawing to PNG; ui_fake_backend.c runs the Linux UI without X11
+                    drawing to PNG; ui_fake_backend.c runs the Linux UI without X11;
+                    test_input.c sends real keys to i3-mouse on Windows
 packaging/macos/    Info.plist, the icon renderer
 packaging/linux/    desktop file, AppStream metadata, icon renderer, RPM spec
+packaging/windows/  resources, manifest, icon renderer
 scripts/            signing identity, release upload, x11-sandbox.sh
 ```
 
@@ -40,8 +53,9 @@ The engine never calls the OS. A backend reads keys, passes them to
 does what the engine asks: move the pointer, press buttons, scroll, draw the
 overlay. Adding an OS means writing a backend against `platform.h`.
 
-On both systems the user interface sits on top of the backend (Swift on macOS,
-C with GTK 4 and libadwaita on Linux, mirroring each other file by file). It
+On every system the user interface sits on top of the backend (Swift on macOS,
+C with GTK 4 and libadwaita on Linux, C with Win32 on Windows, mirroring each
+other). Windows also builds `src/linux/describe.c`, keys and bindings in words. It
 changes settings only by editing the config file (`config_edit` keeps comments
 and alignment), checking the result parses, writing it, and asking the engine to
 reload. The file stays the single source of truth.
@@ -144,9 +158,44 @@ removes it all, however it ends. Take screenshots inside with
   icon, tray glyphs) to PNG files.
 - `--doctor` prints what the backend sees, also while another copy runs.
 
+## Building on Windows
+
+Needs a MinGW-w64 GCC with GNU make, sh and xxd. w64devkit has them all in one
+folder: unpack it, start `w64devkit.exe` and `cd` here. Every library comes with
+Windows. `.gitattributes` keeps LF line ends, which make and the embedded
+`config/default.conf` need, whatever Git is set to.
+
+```sh
+make               # build/i3-mouse.exe
+make test          # engine and naming tests; undefined behaviour traps
+make test-input    # real keys, see below
+make shots         # render every window into build/shots; README images to docs/images/windows
+make install       # as the Install button does, then opens it
+make uninstall
+make exe           # build/i3-mouse-VERSION-x64.exe, stripped, and its .sig
+```
+
+The program has no console window; `app_console` attaches it to the terminal it was
+started from. A terminal doesn't wait for such a program, so installing adds
+`bin\i3-mouse.cmd`, for which it does.
+
+## Testing on Windows
+
+- `make test-input` starts i3-mouse with a config of its own and sends it real keys:
+  what reaches a window, where the pointer goes, what stays held. It takes the
+  desktop for some ten seconds, waits until nobody uses the PC, types only while
+  its own window is in front and clicks only inside it. There is no private desktop
+  to run it in: `SendInput` works only on the one you see.
+- `--selftest` moves the pointer through every mode; `--render-ui DIR` draws every
+  window into PNG files, without opening one; `--doctor` prints what the backend sees.
+- `XDG_CONFIG_HOME` pointing at an empty folder gives a copy its own config and
+  preferences. Only one copy runs at a time.
+- The windows are drawn, so UI tests go through their accessible objects
+  (`AccessibleObjectFromWindow`): the parts have names, values and actions.
+
 ## Testing the updaters
 
-Both read the release named in `src/version.h`. `I3M_UPDATE_URL` replaces it
+All read the release named in `src/version.h`. `I3M_UPDATE_URL` replaces it
 (and then allows plain http), so a test serves its own:
 
 ```sh
@@ -165,7 +214,9 @@ put a stand-in `pkexec` first in `PATH` that only records its arguments and
 exits with 127 (no agent), 126 (dismissed), 1 (dnf failed) or 0. A copy built
 from a clone runs `make install` there: give it a scratch `PREFIX` in its
 environment, and start it inside the sandbox, so the `--quit` that `make install`
-sends reaches it and not a copy on the real desktop.
+sends reaches it and not a copy on the real desktop. On Windows, build the running
+copy with `CFLAGS='-O2 -DRELEASE_KEY="\"ssh-ed25519 AAAA…\""'`, the public half of a
+key made for the test, and sign the download with the other half.
 
 ## Releasing
 
@@ -187,9 +238,12 @@ sends reaches it and not a copy on the real desktop.
        'dnf -y install git make rpm-build $(sed -n "s/^BuildRequires: *//p" packaging/linux/i3-mouse.spec.in) && make rpm'
    ```
 
+   On Windows, from the same commit, `make exe` builds
+   `build/i3-mouse-VERSION-x64.exe` and signs it with the same key. Copy both files
+   into `build/` on the Mac too.
 3. On the Mac, `make release` builds the DMG and `make dist`'s source tarball,
    tags `vVERSION`, and uploads both, plus any `build/i3-mouse-VERSION-*.rpm`
-   and its `.sig`, as a release on the `origin` remote (Forgejo or Gitea API). The notes are
+   or `-x64.exe` and its `.sig`, as a release on the `origin` remote (Forgejo or Gitea API). The notes are
    the changelog section and how to install. Credentials come from git's
    credential helper. Run it again to replace the files or add the RPM later.
 4. The public GitHub repository is a push mirror of the Forgejo one: every push
@@ -236,3 +290,21 @@ On Linux:
 - snixembed crashes inside libdbusmenu when a tray menu changes just as its app
   leaves the bus: on quit the tray icon is retired before modes end, and it stays
   up at least a second after it appears.
+
+On Windows:
+
+- Windows waits for the keyboard hook on every key of every program, and drops a
+  hook that answers late without a word. The hook has a thread that does nothing
+  slow: what a key makes i3-mouse send or draw waits until the hook has answered.
+  When that thread was held up all the same, the hook is set again.
+- A process that registers for raw keyboard input gets no hook calls any more, so
+  raw input can't watch over the hook.
+- Which keys the apps saw is asked of Windows, not remembered: a swallowed key
+  leaves `GetAsyncKeyState` up. A key-up passes exactly when the system thinks the
+  key is down, so a key that slipped past the hook can't stay stuck.
+- Win or Alt let go after a swallowed key would open Start or a menu bar: an
+  unassigned key (`0xE8`) goes in between.
+- The lock screen and UAC prompts run on another desktop: modes end, every key
+  counts as up, and a mouse button that couldn't be let go there is let go after.
+- `winuser.h` defines `MOD_ALT` and `MOD_SHIFT` with each other's meaning in
+  `keys.h`: include `sdk.h`, never `windows.h`.

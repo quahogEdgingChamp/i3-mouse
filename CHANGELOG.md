@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.4.0] - 2026-12-25
+
+i3-mouse comes to Windows: the same app for Windows 10 and 11, in one file that
+needs no installation and no administrator rights.
+
+### Added
+- **Windows app.** The engine, config and keys of the other two systems, on a
+  Windows backend: modes, hints, grid, scrolling, drags and the cheat sheet, drawn
+  see-through; every display with its own scale. Home-row mods work as elsewhere,
+  and a lone Alt or Win pressed for i3-mouse opens no menu.
+- **Tray icon, Settings, Help and Welcome windows** like those on macOS and Linux,
+  light and dark, usable from the keyboard and with a screen reader.
+- **Install button** in the welcome window and Settings: puts i3-mouse in your
+  Programs folder, the Start menu, Windows' list of apps, and new terminals as the
+  `i3-mouse` command. `--install` and `--uninstall` do the same.
+- **Commands to the running copy** as on Linux: `--mode`, `--show`, `--pause`,
+  `--resume`, `--quit`, `--update`; and `--doctor`.
+- **Programs that run as administrator** keep their keys on Windows. The tray icon
+  and Settings say so, and offer to restart i3-mouse as administrator.
+- The Update button on Windows, with the same release signature as on Linux.
+
+### Fixed
+- A config saved with a byte order mark or as UTF-16 loads, and changing a setting
+  keeps Windows line ends, on every system.
+
 ## [0.3.1] - 2026-12-15
 
 An Update button on both systems, so this is the last version to install by

@@ -6,7 +6,7 @@
 # to GitHub and gh is installed, it waits for the tag to arrive there and makes
 # the same release on GitHub, since a mirror carries commits and tags only.
 #
-#   make release                       the DMG, the tarball and build/*.rpm
+#   make release                       the DMG, the tarball, build/*.rpm and build/*-x64.exe
 #   scripts/release.sh [FILE...]       the same after make dmg dist
 #
 # Notes come from this version's section of CHANGELOG.md. Credentials come from
@@ -49,8 +49,16 @@ notes=$(awk -v v="$version" '
 [ -n "$notes" ] || notes="i3-mouse $version"
 linux="Build it from \`i3-mouse-$version.tar.gz\`: the README's Install › Linux section
 lists the packages it needs, then run \`make install\`."
+windows=
 for f in "$@"; do
     case "$f" in
+        *-x64.exe)
+            windows="
+
+**Windows** 10 (version 1903) or later, or 11, 64-bit: download `$(basename "$f")`
+and open it. Windows may say it protected your PC, since the program has no paid
+signature: click **More info**, then **Run anyway**. **Install** in the welcome window
+puts it in your Programs folder and the Start menu." ;;
         *.rpm)
             rpm=$(basename "$f")
             fedora=$(printf '%s\n' "$rpm" | sed -n 's/.*\.fc\([0-9]*\)\..*/\1/p')
@@ -72,7 +80,7 @@ Security** and click **Open Anyway** (or run
 then asks for the Accessibility permission.
 
 **Linux** with X11, such as i3 (not Wayland). $linux
-Open i3-mouse from the app launcher; the welcome window checks the desktop."
+Open i3-mouse from the app launcher; the welcome window checks the desktop.$windows"
 notes_file="build/i3-mouse-$version-notes.md"
 printf '%s\n' "$notes" > "$notes_file"
 
@@ -136,7 +144,8 @@ until [ "$(gh api "repos/$gh_repo/git/ref/tags/$tag" --jq .object.sha 2>/dev/nul
 done
 
 if gh release view "$tag" --repo "$gh_repo" >/dev/null 2>&1; then
-    gh release edit "$tag" --repo "$gh_repo" --title "i3-mouse $version" --notes-file "$notes_file" >/dev/null
+    # --latest: it may have been made there first for one system, unseen by the updaters
+    gh release edit "$tag" --repo "$gh_repo" --title "i3-mouse $version" --notes-file "$notes_file" --latest >/dev/null
     gh release upload "$tag" --repo "$gh_repo" --clobber "$@"
     echo "updated https://github.com/$gh_repo/releases/tag/$tag"
 else

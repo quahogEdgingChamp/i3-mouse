@@ -9,7 +9,7 @@ i3-mouse reads the first of these that exists:
 
 1. the file in `$I3MOUSE_CONFIG`
 2. `$XDG_CONFIG_HOME/i3-mouse/config`
-3. `~/.config/i3-mouse/config`
+3. `~/.config/i3-mouse/config`; on Windows that is `%USERPROFILE%\.config\i3-mouse\config`
 
 With none of them, it uses the built-in config. To start your own, copy it:
 
@@ -18,11 +18,20 @@ mkdir -p ~/.config/i3-mouse
 i3-mouse --print-config > ~/.config/i3-mouse/config
 ```
 
+On Windows, **Settings › Advanced › Open** makes the copy and opens it. By hand, in
+PowerShell:
+
+```powershell
+mkdir -Force ~\.config\i3-mouse
+i3-mouse --print-config > ~\.config\i3-mouse\config
+```
+
 Your file replaces the built-in one completely, as in i3. The Settings window
-creates this copy the first time you change something.
+creates this copy the first time you change something. Windows line ends, a byte
+order mark and UTF-16 (which older PowerShells write) are all fine.
 
 i3-mouse reloads the file when you save it. You can also reload with `Shift+R`
-in mouse mode, from the menu bar item, or with `pkill -HUP i3-mouse`. If the file
+in mouse mode, from the menu bar item, or with `pkill -HUP i3-mouse` (not on Windows). If the file
 has an error, i3-mouse keeps the settings it had, shows the error (with the line
 number) in its menu, and `i3-mouse --check` prints it.
 
@@ -139,7 +148,7 @@ the cursor.
 | `hint_then` | `normal` | the mode after choosing a hint |
 | `hint_click` | `no` | also click where the hint lands |
 | `idle_timeout` | `0` | leave a mode after this many seconds without a key; `0` never |
-| `exclude_app ID` | none | while this app is in front, i3-mouse stays out of the way (bundle id on macOS, window class on Linux, as `xprop WM_CLASS` shows it; one line per app) |
+| `exclude_app ID` | none | while this app is in front, i3-mouse stays out of the way (bundle id on macOS, window class on Linux, as `xprop WM_CLASS` shows it, program file such as `mstsc.exe` on Windows; one line per app) |
 | `indicator_size` | `22` | diameter of the ring around the cursor |
 | `color ELEMENT #rrggbb[aa]` | | `indicator`, `indicator_drag`, `hint_bg`, `hint_fg`, `hint_typed`, `grid` |
 
@@ -189,4 +198,6 @@ exclude_app com.valvesoftware.steam      # macOS
 exclude_app com.microsoft.rdc.macos
 exclude_app steam                        # Linux
 exclude_app org.remmina.Remmina
+exclude_app mstsc.exe                    # Windows
+exclude_app "Some Game.exe"              # quotes, when the name has a space
 ```
