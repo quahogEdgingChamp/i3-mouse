@@ -16,6 +16,12 @@ int  ui_update_remote(void);       /* 0: the running copy was asked to update */
 #ifdef __linux__
 #include "linux/app.h"
 #endif
+#ifdef _WIN32
+#include "windows/app.h"
+#endif
+#if defined __linux__ || defined _WIN32
+#define REMOTE 1                   /* the copy that runs takes commands */
+#endif
 
 static bool keys_only;
 
@@ -64,6 +70,17 @@ static void usage(FILE *f)
         "\n"
         "To the copy that runs:\n"
         "       i3-mouse --mode NAME       enter a mode (default leaves it), e.g. from an i3 bindsym\n"
+#endif
+#ifdef _WIN32
+        "       i3-mouse --doctor          print what the app sees: rights, displays, the hook, config\n"
+        "       i3-mouse --render-ui DIR   save the windows as PNG files into DIR\n"
+        "       i3-mouse --install         copy it to your Programs folder, with a Start menu entry\n"
+        "       i3-mouse --uninstall       remove that copy and its entries; your config stays\n"
+        "\n"
+        "To the copy that runs:\n"
+        "       i3-mouse --mode NAME       enter a mode (default leaves it), e.g. from a script\n"
+#endif
+#ifdef REMOTE
         "       i3-mouse --show WHAT       open settings, help or welcome, or toggle the cheatsheet\n"
         "       i3-mouse --pause | --resume | --quit\n"
         "       i3-mouse --update          install a newer version, if there is one\n"
@@ -92,8 +109,11 @@ int main(int argc, char **argv)
 {
     const char *config_path = NULL, *render_dir = NULL;
     bool verbose = false, do_check = false, doctor = false;
-#ifdef __linux__
+#ifdef REMOTE
     const char *remote = NULL, *remote_arg = NULL;
+#endif
+#ifdef _WIN32
+    app_console();
 #endif
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -112,7 +132,12 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "--render-ui") && i + 1 < argc) render_dir = argv[++i];
 #endif
-#ifdef __linux__
+#ifdef _WIN32
+        else if (!strcmp(a, "--after") && i + 1 < argc) ui_wait_for(argv[++i]);
+        else if (!strcmp(a, "--install")) return ui_install();
+        else if (!strcmp(a, "--uninstall")) return ui_uninstall();
+#endif
+#ifdef REMOTE
         else if (!strcmp(a, "--doctor")) doctor = true;
         else if (!strcmp(a, "--render-ui") && i + 1 < argc) render_dir = argv[++i];
         else if (!strcmp(a, "--mode") && i + 1 < argc) { remote = "mode"; remote_arg = argv[++i]; }
@@ -127,9 +152,14 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
         else { usage(stderr); return 2; }
     }
-#ifdef __linux__
+#ifdef REMOTE
     if (remote) {
-        if (ui_remote(remote, remote_arg) == 0) return 0;
+        int r = ui_remote(remote, remote_arg);
+        if (r == 0) return 0;
+        if (r == 2) {
+            fprintf(stderr, "i3-mouse runs as administrator; run this command as administrator too\n");
+            return 1;
+        }
         if (strcmp(remote, "show")) {
             fprintf(stderr, "i3-mouse is not running\n");
             return 1;
@@ -154,11 +184,14 @@ int main(int argc, char **argv)
 #ifdef __APPLE__
     if (doctor) { ui_doctor(); return 0; }
     if (render_dir) { ui_render(render_dir); return 0; }
-#elif defined __linux__
+#elif defined REMOTE
     if (doctor) return app_doctor();
     if (render_dir) return ui_render(render_dir);
 #else
     (void)doctor; (void)render_dir;
+#endif
+#ifdef _WIN32
+    app_log_to_terminal = verbose;
 #endif
     if (verbose) fprintf(stderr, "i3-mouse: config %s\n", engine_config_path()[0] ? engine_config_path() : "built-in");
     return plat_main(false);

@@ -1,0 +1,4 @@
+# LF everywhere: config/default.conf is compiled into the program, and make and
+# sh can't read CRLF, which Git for Windows checks out by default.
+* text=auto eol=lf
+*.png binary

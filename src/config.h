@@ -3,6 +3,7 @@
 #define I3M_CONFIG_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "keys.h"
@@ -87,6 +88,11 @@ bool config_parse(const char *text, config *out, char *err, int errlen);
 
 int  config_mode_index(const config *c, const char *name);  /* -1 if unknown */
 const binding *config_lookup(const config *c, int mode, keyid key, unsigned mods);
+
+/* A config file's bytes as UTF-8 text, malloc'd: drops a byte order mark, and
+ * converts UTF-16, which PowerShell 5 writes for `>` and Notepad can save.
+ * NULL when out of memory. */
+char *config_decode(const char *data, size_t len);
 
 /* ---- editing config text, for a settings window ----
  * `key` names a top-level directive, plus the first argument for "color" and

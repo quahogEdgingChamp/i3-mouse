@@ -229,6 +229,53 @@ Fedora 44 (GLib 2.88, curl 8.18, OpenSSH 10.2, dnf5 5.4.8) and macOS 27.2.1.
   responsible process): run it as `open -n -W --stdout F app --args --doctor`.
   Real Mac test
 
+# Windows
+
+Checked 2026-12-25 on Windows 11 26H2 (build 26300), one 2560x1440 display at
+100 %, w64devkit 2.12.1 (GCC 16.2, mingw-w64, msvcrt). "Local test" is a small
+program with a window of its own; `make test-input` repeats most of them.
+
+## Keyboard hook (WH_KEYBOARD_LL)
+- `RegisterRawInputDevices` for the keyboard, in the same process, stops the hook
+  being called at all (0 calls against 2 without it). Local test, 2 runs each
+- A swallowed key reaches no window and leaves `GetAsyncKeyState` up. Local test;
+  Microsoft: the hook runs before the asynchronous state is updated.
+  learn.microsoft.com lowlevelkeyboardproc (updated 2025-07-16)
+- The hook is dropped without notice when it answers late; Windows 10 1709 and later
+  cap the timeout at 1000 ms; Microsoft advises a thread of its own. Same page
+- Win+M with M swallowed opens Start when Win goes up; a tap of VK 0xE8 before that
+  prevents it, and stops a lone Alt from opening a menu bar. Local test. AutoHotkey
+  sends its mask at the key-up of Win or Alt, from inside the hook (hook.cpp, v2
+  branch, read 2026-12-25), and its docs recommend vkE8 over vk07 (Game Bar)
+- Right Shift arrives as scan 0x36 with LLKHF_EXTENDED set. Local test. AltGr brings
+  a fake left Ctrl of scan 0x21D, numpad keys fake Shifts of 0x22A and 0x236
+  (AutoHotkey keyboard_mouse.h). Unverified here: no AltGr layout was tried
+- Programs that run as administrator: no hook calls, and SendInput does nothing and
+  doesn't say so (UIPI). `uiAccess` needs an Authenticode signature and Program Files.
+  learn.microsoft.com SendInput (2025-07-01), uiauto-securityoverview (2026-02-19).
+  Unverified here: lock screen, UAC prompt and an elevated window need a person
+
+## Pointer
+- `MOUSEEVENTF_ABSOLUTE | VIRTUALDESK`: Windows rounds down, so ceil(x * 65536 / width)
+  hit 600 of 600 pixels; the usual x * 65535 / (width - 1) missed 2, rounding to
+  nearest 400. `GetCursorPos` right after SendInput has the new place. Local test
+- Wheel steps below 120 arrive, and are merged when a window reads them late.
+  AutoHotkey sends whole notches only; i3-mouse sends lines (120 / lines per notch)
+- Unverified: several displays with different scales (one display here; the engine's
+  part has a test, `test_display_scale`)
+
+## Building and the UI
+- GCC 16.2 and mingw-w64 compile `gdiplus.h` as C, flat API included. 676 hint labels
+  take 23 ms at 2560x1440. Local test
+- `activeCodePage` UTF-8 in the manifest makes fopen, getenv and argv UTF-8 (1903+)
+- A layered window of the whole display costs nothing while it stands still; in a
+  mode the program used 0.5 % of one core, 0.00 % while typing, 7 MB. Local test
+- An `IAccessible` with simple child ids is enough for names, values and actions
+- A running program can be renamed but not overwritten: the updater and --uninstall
+  rely on it. Local test
+- `ssh-keygen -Y verify` of Windows' own OpenSSH reads the file from a redirected
+  standard input unchanged; a byte added to the file fails. Local test
+
 ## Forgejo 15.0.7 · push mirror to GitHub
 - `POST /repos/{owner}/{repo}/push_mirrors` with `use_ssh: true` makes Forgejo
   generate an ed25519 key and return its `public_key`; add that to GitHub as a

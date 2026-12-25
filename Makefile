@@ -9,9 +9,14 @@
 #   make app        macOS: build/i3-mouse.app, signed
 #   make install    macOS: copy the app to /Applications and open it
 #   make dmg        macOS: build/i3-mouse-VERSION.dmg
-#   make release    macOS: the DMG, the tarball and any build/i3-mouse-VERSION-*.rpm(.sig) as a
+#   make release    macOS: the DMG, the tarball and any build/i3-mouse-VERSION-*.rpm or -x64.exe (.sig) as a
 #                   release on the git remote (Forgejo/Gitea), copied to its GitHub mirror
-#   make shots      render every window; copy the README images into docs/images (Linux: docs/images/linux)
+#   make            Windows: build/i3-mouse.exe, with a MinGW-w64 GCC such as w64devkit
+#   make install    Windows: into %LOCALAPPDATA%\\Programs\\i3-mouse, with a Start menu entry
+#   make exe        Windows: build/i3-mouse-VERSION-x64.exe for a release, signed (make sign)
+#   make test-input Windows: sends real keys to a window of its own and checks what arrives
+#   make shots      render every window; copy the README images into docs/images (Linux: docs/images/linux,
+#                   Windows: docs/images/windows)
 
 CC      ?= cc
 # CFLAGS may come from the command line (an RPM passes its own); override keeps
@@ -30,9 +35,19 @@ ifeq ($(UNAME),Linux)
 override CFLAGS += -D_DEFAULT_SOURCE
 endif
 
-.PHONY: all test clean app install uninstall dmg release shots icons dist rpm sign
+# "Windows_NT" from the uname of w64devkit, "MINGW64_NT-..." from that of MSYS2 and Git
+WINDOWS := $(if $(filter Windows_NT MINGW% MSYS% UCRT% CLANG%,$(UNAME)),1)
+ifeq ($(WINDOWS),1)
+EXE := .exe
+# the same names again, and printf as C99 has it
+override CFLAGS += -D_USE_MATH_DEFINES -D__USE_MINGW_ANSI_STDIO=1
+# MinGW GCC has no sanitizer runtimes; undefined behaviour can trap without one
+SANITIZE ?= -fsanitize=undefined -fsanitize-trap=undefined
+endif
 
-all: build/i3-mouse
+.PHONY: all test clean app install uninstall dmg release shots icons dist rpm sign exe test-input
+
+all: build/i3-mouse$(EXE)
 
 build:
 	mkdir -p build
@@ -46,19 +61,19 @@ build/default_config.o: src/default_config.c build/default_conf.inc
 # SANITIZE= runs the tests without the sanitizer runtimes (Fedora: libasan, libubsan)
 SANITIZE ?= -fsanitize=address,undefined
 
-TESTS := build/test_engine build/test_update
+TESTS := build/test_engine$(EXE) build/test_update$(EXE)
 
-build/test_engine: tests/test_engine.c $(CORE) src/*.h build/default_conf.inc | build
+build/test_engine$(EXE): tests/test_engine.c $(CORE) src/*.h build/default_conf.inc | build
 	$(CC) $(CFLAGS) $(SANITIZE) tests/test_engine.c src/keys.c src/config.c \
 	      src/engine.c src/default_config.c -lm -o $@
 
-build/test_update: tests/test_update.c src/update.c src/update.h | build
+build/test_update$(EXE): tests/test_update.c src/update.c src/update.h | build
 	$(CC) $(CFLAGS) $(SANITIZE) tests/test_update.c src/update.c -o $@
 
-ifeq ($(UNAME),Linux)
+ifneq ($(filter Linux,$(UNAME))$(WINDOWS),)
 ifneq ($(wildcard tests/test_describe.c),)
-TESTS += build/test_describe
-build/test_describe: tests/test_describe.c src/linux/describe.c src/linux/describe.h $(CORE) src/*.h \
+TESTS += build/test_describe$(EXE)
+build/test_describe$(EXE): tests/test_describe.c src/linux/describe.c src/linux/describe.h $(CORE) src/*.h \
                      build/default_conf.inc | build
 	$(CC) $(CFLAGS) $(SANITIZE) tests/test_describe.c src/linux/describe.c src/keys.c src/config.c \
 	      src/default_config.c -lm -o $@
@@ -158,7 +173,8 @@ dmg: app
 	@echo "build/i3-mouse-$(VERSION).dmg"
 
 release: dmg dist
-	scripts/release.sh $(wildcard build/i3-mouse-$(VERSION)-*.rpm build/i3-mouse-$(VERSION)-*.rpm.sig)
+	scripts/release.sh $(wildcard build/i3-mouse-$(VERSION)-*.rpm build/i3-mouse-$(VERSION)-*.rpm.sig \
+	    build/i3-mouse-$(VERSION)-x64.exe build/i3-mouse-$(VERSION)-x64.exe.sig)
 
 shots: build/i3-mouse build/AppIcon.icns
 	./build/i3-mouse --render-ui build/shots
@@ -312,4 +328,77 @@ sign:
 	@for f in build/i3-mouse-$(VERSION)-*.rpm; do \
 	    rm -f "$$f.sig"; ssh-keygen -Y sign -q -f "$(RELEASE_KEY)" -n i3-mouse-update "$$f" && echo "$$f.sig"; \
 	done
+
+else ifeq ($(WINDOWS),1)
+# ---------------------------------------------------------------- Windows
+# A MinGW-w64 GCC with make, sh and xxd: w64devkit has all of them in one folder,
+# MSYS2 as packages. Nothing else is needed; every library comes with Windows.
+WINDRES  ?= windres
+WIN_LIBS := -lgdiplus -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lcomctl32 -lcomdlg32 \
+            -ldwmapi -lshcore -lwtsapi32 -lwinhttp -lversion -loleacc -lm
+# describe.c, keys and bindings in words, is shared with the Linux app
+WIN_SRC  := $(wildcard src/windows/*.c src/windows/ui/*.c) src/linux/describe.c
+WIN_DIR  := build/windows
+OBJS     := $(patsubst src/%.c,$(WIN_DIR)/%.o,$(CORE) src/main.c src/default_config.c $(WIN_SRC)) $(WIN_DIR)/resources.o
+HDRS     := $(wildcard src/*.h src/windows/*.h src/windows/ui/*.h) src/linux/describe.h
+
+$(WIN_DIR)/%.o: src/%.c $(HDRS) build/default_conf.inc | build
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(WIN_DIR)/make-icon.exe: packaging/windows/make-icon.c $(WIN_DIR)/windows/draw.o $(WIN_DIR)/linux/describe.o \
+                          $(WIN_DIR)/keys.o $(WIN_DIR)/config.o
+	$(CC) $(CFLAGS) $^ -lgdiplus -lgdi32 -luser32 -lm -static -o $@
+
+$(WIN_DIR)/i3-mouse.ico: $(WIN_DIR)/make-icon.exe
+	./$< $@
+
+$(WIN_DIR)/i3-mouse.manifest: packaging/windows/i3-mouse.manifest src/version.h | build
+	@mkdir -p $(dir $@)
+	sed 's/@VERSION@/$(VERSION)/' $< > $@
+
+COMMA := ,
+$(WIN_DIR)/resources.o: packaging/windows/i3-mouse.rc $(WIN_DIR)/i3-mouse.ico $(WIN_DIR)/i3-mouse.manifest
+	$(WINDRES) -DVERSION='\"$(VERSION)\"' -DVERSION_COMMAS=$(subst .,$(COMMA),$(VERSION)),0 $< -o $@
+
+# a program without a console window; it writes to the terminal it is started from (app_console)
+build/i3-mouse.exe: $(OBJS)
+	$(CC) $(LDFLAGS) $(OBJS) $(WIN_LIBS) -mwindows -static -o $@
+
+# an old copy that runs is asked to quit, and the new one starts in its place
+install: build/i3-mouse.exe
+	./build/i3-mouse.exe --install
+
+uninstall: build/i3-mouse.exe
+	./build/i3-mouse.exe --uninstall
+
+shots: build/i3-mouse.exe
+	rm -rf build/shots
+	./build/i3-mouse.exe --render-ui build/shots
+	mkdir -p docs/images/windows
+	cp build/shots/settings-general-dark.png build/shots/settings-appearance-light.png \
+	   build/shots/help-light.png build/shots/welcome-light.png build/shots/cheatsheet-normal-dark.png \
+	   docs/images/windows/
+
+# ---- real keys, to a window of the test's own: takes the desktop for a few seconds
+build/test_input.exe: tests/test_input.c | build
+	$(CC) $(CFLAGS) tests/test_input.c -luser32 -lgdi32 -static -o $@
+
+test-input: build/i3-mouse.exe build/test_input.exe
+	./build/test_input.exe build/i3-mouse.exe
+
+# ---- the program for a release, without debugging symbols, and its signature,
+# which the in-app updater checks (src/windows/ui/updater.c)
+RELEASE_KEY ?= $(HOME)/.ssh/i3-mouse-release
+RELEASE_EXE := build/i3-mouse-$(VERSION)-x64.exe
+
+exe: build/i3-mouse.exe
+	strip -o $(RELEASE_EXE) $<
+	@echo "$(RELEASE_EXE)"
+	@if [ -f "$(RELEASE_KEY)" ]; then $(MAKE) --no-print-directory sign; \
+	 else echo "no $(RELEASE_KEY): not signed, so the in-app updater won't install it (make sign)"; fi
+
+sign:
+	rm -f $(RELEASE_EXE).sig
+	ssh-keygen -Y sign -q -f "$(RELEASE_KEY)" -n i3-mouse-update $(RELEASE_EXE) && echo "$(RELEASE_EXE).sig"
 endif

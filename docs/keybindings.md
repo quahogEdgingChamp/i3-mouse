@@ -10,7 +10,8 @@ happens to every other key. This page has all of them.
 
 **How to read it**
 
-- `Mod` is `⌘` Command on macOS and `Super` (the Windows key, `Mod4`) on Linux.
+- `Mod` is `⌘` Command on macOS, `Super` (the Windows key, `Mod4`) on Linux and `Win`
+  on Windows.
 - `Alt` is `⌥` Option on macOS.
 - Keys are physical keys, named by where they sit on a US QWERTY board. `h` stays
   on the same key in the Russian layout. `?` is `Shift` + the `/` key.
@@ -195,12 +196,15 @@ These hold in mouse, scroll, hint and grid mode alike.
 own that forgot to bind it, and even with a broken config.
 
 **`Mod` chords reach the app.** A `Mod` chord with no binding in the mode goes
-through: `⌘C`, `⌘V`, `⌘Tab`, `⌘Space`, and on Linux your i3 `$mod` bindings. That
+through: `⌘C`, `⌘V`, `⌘Tab`, `⌘Space`, on Linux your i3 `$mod` bindings, and on
+Windows chords such as `Win+Shift+S`. That
 includes `Mod+Shift+M`: from mouse mode it reaches the app, so use `f` for hints.
 
 **Everything else is swallowed.** Any other key or chord without a binding does
 nothing, so nothing you press leaks into the app below. That includes `Ctrl`
-chords. Modifier keys alone always reach the system.
+chords. Modifier keys alone always reach the system, except on Windows: there the
+ones that mean faster, slower or a letter are kept from the apps while a mode is on,
+or a lone `Alt` would open their menu bar. A click or a chord still carries them.
 
 **`Shift` and `Alt` fall through.** A key pressed with `Shift`, `Alt` or both does
 what it does without them, unless that chord has its own binding (`Shift+o`,
@@ -241,6 +245,9 @@ keyboard sends.
   your apps, `Mod+M` included. It has no key.
 - Apps added in **Settings › Apps** keep every key while they are in front,
   `Mod+M` included. The list is empty by default.
+- Windows: locking the PC, sleep and the prompts that ask for permission end the
+  mode. While a program that runs as administrator is in front, Windows hides the
+  keyboard from i3-mouse and no key works. A padlock shows on the tray icon.
 - macOS: while a password field has Secure Input on, macOS hides the keyboard from
   i3-mouse and no key works. A padlock shows on the menu bar icon.
 
@@ -248,14 +255,14 @@ keyboard sends.
 
 Settings, Help and Welcome are ordinary windows.
 
-| macOS | Linux | Does |
-|---|---|---|
-| `⌘,` | `Ctrl+,` | Settings |
-| `⌘?` | `F1` | Help |
-| `⌘W` | `Ctrl+W` | Close the window |
-| `⌘Q` | `Ctrl+Q` | Quit i3-mouse |
-| `⌘H`, `⌥⌘H` | | Hide i3-mouse, hide the others |
-| | `Ctrl+F` | Search, in the Help window |
+| macOS | Linux | Windows | Does |
+|---|---|---|---|
+| `⌘,` | `Ctrl+,` | `Ctrl+,` | Settings |
+| `⌘?` | `F1` | `F1` | Help |
+| `⌘W` | `Ctrl+W` | `Ctrl+W`, `Alt+F4` | Close the window |
+| `⌘Q` | `Ctrl+Q` | | Quit i3-mouse |
+| `⌘H`, `⌥⌘H` | | | Hide i3-mouse, hide the others |
+| | `Ctrl+F` | `Ctrl+F` | Search, in the Help window |
 
 On macOS the Edit menu has the usual `⌘Z`, `⇧⌘Z`, `⌘X`, `⌘C`, `⌘V`, `⌘A`.
 
