@@ -1,11 +1,18 @@
-/* Keys, chords and bindings as people read them on Linux. The twin of
- * src/macos/ui/Keys.swift: the same wording and grouping, but modifiers are
- * words ("Super+Shift+M") because Linux keyboards print words, not glyphs. */
+/* Keys, chords and bindings as people read them on Linux and Windows. The twin
+ * of src/macos/ui/Keys.swift: the same wording and grouping, but modifiers are
+ * words ("Super+Shift+M") because PC keyboards print words, not glyphs. The
+ * Windows app builds this file too, where Super reads "Win". */
 #include "describe.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+
+#ifdef _WIN32
+#define SUPER "Win"
+#else
+#define SUPER "Super"
+#endif
 
 /* The label printed on each key. */
 static const char *const LABELS[KEY_COUNT] = {
@@ -27,7 +34,7 @@ static const char *const LABELS[KEY_COUNT] = {
     [KEY_LSHIFT] = "Left Shift", [KEY_RSHIFT] = "Right Shift",
     [KEY_LCTRL] = "Left Ctrl", [KEY_RCTRL] = "Right Ctrl",
     [KEY_LALT] = "Left Alt", [KEY_RALT] = "Right Alt",
-    [KEY_LSUPER] = "Left Super", [KEY_RSUPER] = "Right Super",
+    [KEY_LSUPER] = "Left " SUPER, [KEY_RSUPER] = "Right " SUPER,
     [KEY_CAPSLOCK] = "Caps Lock",
 };
 
@@ -50,7 +57,7 @@ static const char *shifted_symbol(keyid k)
 }
 
 static const struct { unsigned bit; const char *word; } MOD_ORDER[] = {
-    {MOD_SUPER, "Super"}, {MOD_CTRL, "Ctrl"}, {MOD_ALT, "Alt"}, {MOD_SHIFT, "Shift"},
+    {MOD_SUPER, SUPER}, {MOD_CTRL, "Ctrl"}, {MOD_ALT, "Alt"}, {MOD_SHIFT, "Shift"},
 };
 #define NMODS ((int)(sizeof MOD_ORDER / sizeof MOD_ORDER[0]))
 

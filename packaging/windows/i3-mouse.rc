@@ -1,0 +1,31 @@
+/* The resources of i3-mouse.exe. The Makefile defines VERSION ("0.4.0") and
+ * VERSION_COMMAS (0,4,0,0) and builds the icon and the manifest named here. */
+#include <winver.h>
+
+1 ICON "build/windows/i3-mouse.ico"
+1 24 "build/windows/i3-mouse.manifest"
+
+1 VERSIONINFO
+FILEVERSION VERSION_COMMAS
+PRODUCTVERSION VERSION_COMMAS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "i3-mouse"
+            VALUE "ProductName", "i3-mouse"
+            VALUE "FileVersion", VERSION
+            VALUE "ProductVersion", VERSION
+            VALUE "InternalName", "i3-mouse"
+            VALUE "OriginalFilename", "i3-mouse.exe"
+            VALUE "LegalCopyright", "MIT License"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -45,6 +45,10 @@ void plat_overlay(const overlay_t *o) { last_ov = *o; }
 void plat_ticks(bool on) { ticking = on; }
 double plat_now(void) { return now_t; }
 double plat_double_click_interval(void) { return 0.5; }
+#ifdef _WIN32
+static double scale2 = 1;                 /* of the second screen */
+double plat_scale(double x, double y) { (void)y; return x >= 1000 ? scale2 : 1; }
+#endif
 void plat_log(const char *fmt, ...) { (void)fmt; }
 
 /* ------------------------------------------------------------ helpers */
@@ -562,7 +566,11 @@ static void test_idle_ignores_held_keys(void)
 
 static void test_config_error_falls_back(void)
 {
+#ifdef _WIN32
+    char path[] = "build/i3m-test-XXXXXX";     /* make test runs in the repository */
+#else
     char path[] = "/tmp/i3m-test-XXXXXX";
+#endif
     int fd = mkstemp(path);
     CHECK(fd >= 0);
     const char *bad = "speed fast\n";
@@ -579,6 +587,77 @@ static void test_config_error_falls_back(void)
     CHECK(engine_last_error()[0] == 0 && engine_config()->speed == 123);
     unlink(path);
 }
+
+static void test_config_encodings(void)
+{
+    char *t = config_decode("\xef\xbb\xbfspeed 5\n", 11);
+    CHECK(t && !strcmp(t, "speed 5\n"));
+    free(t);
+    t = config_decode("speed 5\n", 8);
+    CHECK(t && !strcmp(t, "speed 5\n"));
+    free(t);
+    /* "aé€" and a character outside the BMP, UTF-16 in both byte orders */
+    static const char le[] = "\xff\xfe" "a\0" "\xe9\0" "\xac\x20" "\x3d\xd8" "\x00\xde";
+    static const char be[] = "\xfe\xff" "\0a" "\0\xe9" "\x20\xac" "\xd8\x3d" "\xde\x00";
+    const char *want = "a\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80";
+    t = config_decode(le, sizeof le - 1);
+    CHECK(t && !strcmp(t, want));
+    free(t);
+    t = config_decode(be, sizeof be - 1);
+    CHECK(t && !strcmp(t, want));
+    free(t);
+    t = config_decode("\xff\xfe\x3d\xd8", 4);              /* half a surrogate pair */
+    CHECK(t && !strcmp(t, "\xef\xbf\xbd"));
+    free(t);
+    t = config_decode("", 0);
+    CHECK(t && !t[0]);
+    free(t);
+}
+
+/* Windows line ends parse, and editing keeps them. */
+static void test_crlf(void)
+{
+    const char *crlf = "speed 5\r\nstep 9     # tap\r\nmode \"normal\" {\r\n    bindsym h move left\r\n}\r\n";
+    config c;
+    char err[256];
+    CHECK(config_parse(crlf, &c, err, sizeof err) && c.speed == 5 && c.step == 9);
+    const char *v[] = {"7"};
+    char *out = config_edit(crlf, "speed", v, 1);
+    CHECK(out && !strncmp(out, "speed 7\r\nstep 9     # tap\r\n", 27));
+    free(out);
+    out = config_edit(crlf, "max_speed", v, 1);
+    CHECK(out && strstr(out, "max_speed 7\r\nmode"));
+    free(out);
+    out = config_edit(crlf, "step", v, 1);
+    CHECK(out && strstr(out, "step 7     # tap\r\nmode"));
+    free(out);
+}
+
+#ifdef _WIN32
+/* Points on a display at 200 %: twice the pixels per point for speed, steps and hints. */
+static void test_display_scale(void)
+{
+    reset(NULL);
+    nscreens = 2;
+    scr[1] = (prect){1000, 0, 2000, 1600};
+    scale2 = 2;
+    cur_x = 1500;
+    cur_y = 800;
+    tap(KEY_M, MOD_SUPER);
+    tap(KEY_L, 0);
+    CHECK(NEAR(cur_x, 1500 + 2 * engine_config()->step));
+    cur_x = 500;
+    tap(KEY_L, 0);
+    CHECK(NEAR(cur_x, 500 + engine_config()->step));
+    tap(KEY_F, 0);
+    int near = 0, far = 0;
+    for (int i = 0; i < last_ov.nhints; i++) *(last_ov.hints[i].x < 1000 ? &near : &far) += 1;
+    CHECK(near == far);                        /* the same size in points, so as many hints */
+    tap(KEY_ESCAPE, 0);
+    scr[1] = (prect){1000, 0, 800, 600};
+    scale2 = 1;
+}
+#endif
 
 int main(void)
 {
@@ -605,6 +684,11 @@ int main(void)
     test_config_error_falls_back();
     test_lost_key_up_does_not_linger();
     test_idle_ignores_held_keys();
+    test_config_encodings();
+    test_crlf();
+#ifdef _WIN32
+    test_display_scale();
+#endif
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

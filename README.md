@@ -6,7 +6,7 @@
 
 <p align="center">
   Move the pointer, click, scroll and drag without leaving the keyboard: modes, <code>hjkl</code>
-  and an i3-style config. For macOS and for Linux with X11.<br>
+  and an i3-style config. For macOS, for Linux with X11 and for Windows.<br>
   Built for a 36-key Corne with home-row mods, and at home on any keyboard.
 </p>
 
@@ -17,7 +17,7 @@
 ## What it does
 
 i3-mouse stays out of the way until you press its shortcut (`⌘M` on a Mac,
-`Super+M` on Linux). Then the keys drive the pointer, and a ring around the cursor
+`Super+M` on Linux, `Win+M` on Windows). Then the keys drive the pointer, and a ring around the cursor
 shows that they do. `Esc` gives the keyboard back.
 
 - **Mouse mode.** Hold `h j k l` to glide; the pointer accelerates. Hold `F` for
@@ -31,7 +31,7 @@ shows that they do. `Esc` gives the keyboard back.
 
 And around it, what a real desktop app needs:
 
-- a menu bar item (macOS) or tray icon (Linux) that shows what i3-mouse is doing;
+- a menu bar item (macOS) or tray icon (Linux, Windows) that shows what i3-mouse is doing;
 - a Settings window for speeds, hints, colours, shortcuts and apps to leave alone;
 - a Help window with a guide and your current key bindings;
 - a Welcome window that checks your setup the first time;
@@ -122,6 +122,48 @@ the tray. Press `Super+M`.
 - `make rpm` builds a Fedora package, `make UI=0` a version without windows or tray
   icon (keys and the config file only).
 
+### Windows
+
+**Windows 10 (version 1903) or later, or Windows 11, 64-bit.**
+
+1. Download `i3-mouse-<version>-x64.exe` from the **Releases** page and open it. It
+   is one file and needs nothing else. The first time, Windows may say it protected
+   your PC, because the program is not signed with a paid certificate: click **More
+   info**, then **Run anyway**.
+2. The welcome window opens. Click **Install** to keep it: that copies i3-mouse to
+   your Programs folder (`%LOCALAPPDATA%\Programs`) and adds it to the Start menu, to
+   Windows' list of installed apps, and as the `i3-mouse` command to new terminals. No
+   administrator rights are needed. Or don't, and run the file from where it is.
+
+Press `Win+M`. That chord minimised all windows before; `Win+D` still shows the
+desktop, and **Settings › General** records another shortcut if you miss it.
+
+<p align="center">
+  <img src="docs/images/windows/settings-general-dark.png" width="720" alt="The Settings window on Windows">
+</p>
+
+- **Programs that run as administrator** (Task Manager, some installers) keep their
+  keys: Windows hides them from programs with fewer rights. The tray icon shows a
+  padlock while one is in front. To use i3-mouse there too, choose **Restart as
+  administrator** in Settings › General while it is, or in Help › Troubleshooting.
+- **Each display's scale counts:** speeds and hints feel the same on a 150 % laptop
+  and the 100 % monitor next to it.
+- To remove it: Windows' Settings › Apps, or `i3-mouse --uninstall`. Your config stays.
+
+<details>
+<summary>Build from source instead</summary>
+
+Needs a MinGW-w64 GCC with make, sh and xxd. [w64devkit](https://github.com/skeeto/w64devkit)
+has all of it in one folder that needs no installation: unpack it and start
+`w64devkit.exe`. MSYS2 works too, with its `gcc`, `make` and `xxd` packages.
+
+```sh
+git clone <this repository> i3-mouse && cd i3-mouse
+make test      # engine tests
+make install   # builds it, installs it as above and opens it
+```
+</details>
+
 ### Updating
 
 i3-mouse looks for a newer release a minute after it starts and then once a day
@@ -141,26 +183,30 @@ i3-mouse. `i3-mouse --update` does the same from a terminal or a key binding.
   folder it was built from, and leaves the folder alone if it has changes that
   aren't committed.
 
+- **Windows:** it downloads the new program, checks its signature, puts it in place
+  of the old one and starts it. Opening a newer download while an older i3-mouse
+  runs offers the same.
+
 Versions before 0.3.1 have no Update button: install 0.3.1 by hand once.
 
 ## Quick start
 
 | Keys | Does |
 |---|---|
-| `⌘M` / `Super+M` | mouse mode on or off |
+| `⌘M` / `Super+M` / `Win+M` | mouse mode on or off |
 | `h` `j` `k` `l` | move; hold to accelerate |
 | hold `F` / hold `D` | faster / slower |
 | `Space`, `.`, `,` | left, right, middle click |
 | `Enter` | click and go back to typing |
 | `v` | hold the button down to drag |
 | `y` / `n` | scroll up / down |
-| `f`, `⌘⇧M` / `Super+Shift+M` | hints: type a label to jump |
+| `f`, `⌘⇧M` / `Super+Shift+M` / `Win+Shift+M` | hints: type a label to jump |
 | `g` | grid: halve the screen with `h j k l` |
 | `?` | every key of the current mode |
 | `Esc` | back to typing |
 
-`⌘` and `Super` chords still reach the app and the window manager while a mode is
-on, so `⌘C`, `⌘Tab` and your i3 `$mod` bindings keep working, even mid-drag.
+`⌘`, `Super` and `Win` chords still reach the app and the window manager while a mode
+is on, so `⌘C`, `⌘Tab` and your i3 `$mod` bindings keep working, even mid-drag.
 
 Every key of every mode, including the ones the cheat sheet leaves out, is in
 [docs/keybindings.md](docs/keybindings.md).
@@ -169,9 +215,10 @@ Every key of every mode, including the ones the cheat sheet leaves out, is in
   <img src="docs/images/cheatsheet-normal-dark.png" width="480" alt="The cheat sheet shown by the ? key">
 </p>
 
-### From an i3 binding
+### From an i3 binding or a script
 
-On Linux the running copy also takes commands, so i3 can own the shortcut:
+On Linux and Windows the running copy also takes commands, so i3, or on Windows
+another hotkey tool, can own the shortcut:
 
 ```
 bindsym $mod+m exec --no-startup-id i3-mouse --mode normal
@@ -183,16 +230,16 @@ and `--quit` all go to the copy that runs.
 ## Make it yours
 
 Open **Settings** from the menu bar item or the tray icon, or open i3-mouse again
-from Spotlight or your app launcher.
+from Spotlight, your app launcher or the Start menu.
 
 <p align="center">
   <img src="docs/images/settings-appearance-light.png" width="720" alt="Appearance settings with a live preview">
 </p>
 
-Everything you change there is written to `~/.config/i3-mouse/config`, a plain
-text file in i3 syntax that keeps your comments. Edit it by hand for anything the
-window doesn't cover, such as new bindings or your own modes; i3-mouse reloads it
-when you save.
+Everything you change there is written to `~/.config/i3-mouse/config` (on Windows
+`%USERPROFILE%\.config\i3-mouse\config`), a plain text file in i3 syntax that keeps
+your comments. Edit it by hand for anything the window doesn't cover, such as new
+bindings or your own modes; i3-mouse reloads it when you save.
 
 ```
 set $toggle $mod+m
@@ -238,12 +285,21 @@ On Linux:
   keyboard. i3-mouse leaves its modes when the screen locks, and after five
   minutes without a key, so a locker can always take the keyboard.
 
+On Windows:
+
+- **The shortcut does nothing.** Another program with a keyboard hook, usually a
+  hotkey tool, may take it first: record another shortcut in **Settings › General**.
+- **It stops in some windows, and the tray icon shows a padlock.** The program in
+  front runs as administrator; see Install › Windows.
+- **No tray icon.** Look behind the `^` arrow next to the clock and drag it out.
+
 Everywhere:
 
 - **A game or remote desktop needs every key.** Add it in **Settings › Apps**.
 - **Anything else.** **Settings › Advanced › Copy Diagnostics**, `i3-mouse --doctor`
   in a terminal, or the log: `~/Library/Logs/i3-mouse.log` on macOS,
-  `~/.local/state/i3-mouse/i3-mouse.log` on Linux.
+  `~/.local/state/i3-mouse/i3-mouse.log` on Linux,
+  `%LOCALAPPDATA%\i3-mouse\i3-mouse.log` on Windows.
 
 **Help** in the menu bar item or tray icon has the long version of all of this.
 
@@ -256,8 +312,8 @@ Everywhere:
 
 ## Status
 
-macOS and Linux (X11) are both finished for daily use. The core is portable C with
-one backend per OS; Windows is planned.
+macOS, Linux (X11) and Windows are all finished for daily use. The core is portable
+C with one backend per OS.
 
 Ideas borrowed from [warpd](https://github.com/rvaiya/warpd) (normal, hint and grid
 modes), [keynav](https://github.com/jordansissel/keynav) (bisecting the screen) and

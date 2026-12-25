@@ -40,6 +40,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-25">
+      <description>
+        <p>i3-mouse comes to Windows. On Linux, a config saved with a byte order mark or as UTF-16 now loads.</p>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-15">
       <description>
         <p>An Update button in the tray menu and Settings, and scrolling that works in kitty.</p>
