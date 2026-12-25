@@ -1,7 +1,8 @@
 /* What the portable engine needs from an operating system backend, and what the
- * backend calls back into. One backend per OS: src/macos/, later src/x11/ and
+ * backend calls back into. One backend per OS: src/macos/, src/linux/ and
  * src/windows/. Coordinates are global, in points, origin at the top-left of
- * the primary display, y growing downward. */
+ * the primary display, y growing downward. On Windows they are pixels, since
+ * every display may have a scale of its own there: see plat_scale. */
 #ifndef I3M_PLATFORM_H
 #define I3M_PLATFORM_H
 
@@ -38,6 +39,13 @@ void   plat_scroll(double dx, double dy, unsigned mods);
 void   plat_overlay(const overlay_t *o);
 void   plat_ticks(bool on);                             /* call engine_tick ~120 times/s */
 double plat_now(void);                                   /* monotonic seconds */
+/* Units of the coordinates above per point, for the display at x, y: speeds,
+ * steps and hint spacing are in points. 1 where coordinates are points. */
+#ifdef _WIN32
+double plat_scale(double x, double y);
+#else
+static inline double plat_scale(double x, double y) { (void)x; (void)y; return 1; }
+#endif
 double plat_double_click_interval(void);
 void   plat_log(const char *fmt, ...);
 
