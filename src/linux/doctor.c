@@ -146,10 +146,21 @@ static bool listed(const char *lines, const char *chord)
     return false;
 }
 
+/* The probe tries the root window, where another program's grab comes first. The
+ * running copy grabs there only while no window has the focus. */
+static bool copy_grabs_on_root(void)
+{
+    Window w;
+    int revert;
+    XGetInputFocus(xdpy, &w, &revert);
+    return w == None || w == PointerRoot || w == xroot;
+}
+
 static void chords(bool copy_runs)
 {
     char held[4096];
     held_by_copy(held, sizeof held);
+    bool on_root = copy_grabs_on_root();
     const config *c = engine_config();
     printf("Chords of the default mode:\n");
     int shown = 0;
@@ -166,9 +177,10 @@ static void chords(bool copy_runs)
             snprintf(what, sizeof what, "mode %s", describe_mode_name(c, b->cmds[0].arg));
         int r = kb_probe_chord(b->key, b->mods);
         const char *state = r < 0 ? "not on this keyboard"
-                          : !r ? (copy_runs ? "free (the running copy is not grabbing it now)" : "free")
-                          : listed(held, chord) ? "held by the running copy"
-                          : "taken by another program, probably an i3 bindsym";
+                          : listed(held, chord) && (!r || on_root) ? "held by the running copy"
+                          : r ? "taken by another program, probably an i3 bindsym"
+                          : copy_runs ? "free (the running copy is not grabbing it now)"
+                          : "free";
         printf("  %-18s %-14s %s\n", chord, what, state);
         shown++;
     }

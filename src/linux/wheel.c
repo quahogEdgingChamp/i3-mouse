@@ -204,6 +204,7 @@ void plat_scroll(double dx, double dy, unsigned mods)
 {
     (void)mods;
     if (!xdpy || x_keys_only) return;
+    x_finish_click();
     double now = plat_now(), gap = last_call < 0 ? GESTURE_GAP + 1 : now - last_call;
     last_call = now;
     if (gap > GESTURE_GAP) starting = true;

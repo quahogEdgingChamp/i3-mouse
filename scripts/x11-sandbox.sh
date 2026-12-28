@@ -12,8 +12,8 @@
 #     -k      keep the desktop running after the command ends, until Ctrl+C
 #
 # The command sees DISPLAY and DBUS_SESSION_BUS_ADDRESS of the sandbox, and its
-# own XDG config, state, data, cache and runtime folders, so a test never
-# writes into the real ~/.config or ~/.local. They are thrown away at the end;
+# own HOME and XDG config, state, data, cache and runtime folders, so a test never
+# reads or writes the real ~/.config or ~/.local. They are thrown away at the end;
 # set I3M_SANDBOX_HOME=DIR to keep them in DIR across runs. Take a screenshot
 # from inside with:  import -window root shot.png
 set -eu
@@ -91,11 +91,12 @@ unset WAYLAND_DISPLAY SWAYSOCK XAUTHORITY DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKE
 export GTK_A11Y=none NO_AT_BRIDGE=1 ADW_DISABLE_PORTAL=1
 export I3SOCK="$dir/i3.sock" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=i3
 
-# nor may anything the tests write leak out into the real home
+# nor may anything the tests write leak out into the real home (HOME too: a copy
+# without a config of its own would use the one in ~/.config, and edit it)
 home=${I3M_SANDBOX_HOME:-$dir/home}
 mkdir -p "$home/config" "$home/state" "$home/data" "$home/cache" "$home/runtime"
 chmod 700 "$home/runtime"
-export XDG_CONFIG_HOME="$home/config" XDG_STATE_HOME="$home/state" XDG_DATA_HOME="$home/data" \
+export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_STATE_HOME="$home/state" XDG_DATA_HOME="$home/data" \
        XDG_CACHE_HOME="$home/cache" XDG_RUNTIME_DIR="$home/runtime"
 unset I3MOUSE_CONFIG
 

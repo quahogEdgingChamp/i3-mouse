@@ -34,6 +34,7 @@
 
 #define TICK_MS     8         /* ~120 Hz */
 #define SYNC_TICKS  12        /* held keys are re-read every 12th tick, ~10 times a second */
+#define CLICK_MS    40        /* how long a click keeps its button down */
 #define LOG_MAX     (1024 * 1024)
 
 Display *xdpy;
@@ -312,29 +313,57 @@ void plat_cursor(double *x, double *y)
     *y = py / scale;
 }
 
+static unsigned releasing;      /* the X button of a click that is still to be released, or 0 */
+
+/* The engine releases a click's button right after pressing it, faster than any
+ * mouse. Firefox loads an extension's popup on the press and shows it on the
+ * release: with nothing in between, the first one after a start never got the
+ * keyboard. So the server holds the release back for CLICK_MS (XTest's delay),
+ * and with it whatever we send later: the pointer can't move while the button is
+ * down. What else the click's key does goes out first, for the release waits
+ * until the main loop comes round: a menu that opens on the press wants the
+ * keyboard at once, and Return has just let go of it. */
+void x_finish_click(void)
+{
+    if (!releasing) return;
+    XTestFakeButtonEvent(xdpy, releasing, False, CLICK_MS);
+    releasing = 0;
+    XFlush(xdpy);
+}
+
 /* Held buttons stay held in the server, so a motion while one is down is a drag. */
 void plat_move(double x, double y, unsigned buttons, unsigned mods)
 {
     (void)buttons; (void)mods;
     if (!xdpy || x_keys_only) return;
+    x_finish_click();
     XTestFakeMotionEvent(xdpy, -1, (int)lround(x * scale), (int)lround(y * scale), CurrentTime);
     wheel_pointer_used();
     XFlush(xdpy);
 }
 
 /* X clients count double clicks themselves, so clicks is not needed; the
- * modifiers in the event are the keyboard's real ones. */
+ * modifiers in the event are the keyboard's real ones. Not flushed: the press
+ * reaches the server together with what the same key does next, so no app can
+ * act on it in between. */
 void plat_button(int button, bool down, int clicks, double x, double y, unsigned mods)
 {
     static const unsigned BTN[] = {1, 3, 2};   /* BTN_LEFT, BTN_RIGHT, BTN_MIDDLE */
+    static double pressed;
     (void)clicks; (void)mods;
     if (!xdpy || x_keys_only || button < 0 || button > 2) return;
+    x_finish_click();
+    double now = plat_now();
+    if (!down && now - pressed < CLICK_MS / 1000.0) {
+        releasing = BTN[button];
+        return;
+    }
     int cx, cy, px = (int)lround(x * scale), py = (int)lround(y * scale);
     cursor_px(&cx, &cy);
     if (cx != px || cy != py) XTestFakeMotionEvent(xdpy, -1, px, py, CurrentTime);
+    if (down) pressed = now;
     XTestFakeButtonEvent(xdpy, BTN[button], down, CurrentTime);
     wheel_pointer_used();
-    XFlush(xdpy);
 }
 
 double plat_now(void)
@@ -381,7 +410,8 @@ static void handle_event(XEvent *e)
 /* The X connection as a GSource. Round trips made anywhere (XQueryPointer in
  * a tick, a grab) read events into Xlib's queue without the socket staying
  * readable, so prepare and check look at that queue too, or such events would
- * wait for the next byte from the server. */
+ * wait for the next byte from the server. What was asked for since the last
+ * round goes out in prepare, the release of a click last. */
 typedef struct {
     GSource  base;
     gpointer tag;
@@ -391,6 +421,7 @@ static gboolean xs_prepare(GSource *s, gint *timeout)
 {
     (void)s;
     *timeout = -1;
+    x_finish_click();
     XFlush(xdpy);
     return XEventsQueued(xdpy, QueuedAlready) > 0;
 }
@@ -552,9 +583,10 @@ static bool setup(void)
         plat_log("i3-mouse: no RandR 1.5; the whole screen counts as one monitor\n");
     scale = x_read_scale();
     x_read_monitors();
-    /* focus changes and RESOURCE_MANAGER (properties), the root's own size
-     * (structure), and windows that screen lockers map (substructure) */
-    XSelectInput(xdpy, xroot, PropertyChangeMask | StructureNotifyMask | SubstructureNotifyMask);
+    /* the active window and RESOURCE_MANAGER (properties), the root's own size
+     * (structure), windows that screen lockers map (substructure), and the input
+     * focus coming from no window at all (focus change) */
+    XSelectInput(xdpy, xroot, PropertyChangeMask | StructureNotifyMask | SubstructureNotifyMask | FocusChangeMask);
     ov_init();
     if (!app_selftest) make_ident();
     kb_front_refresh();
@@ -622,6 +654,7 @@ void app_quit(void)
     if (xdpy) {
         kb_shutdown();
         ov_hide_all();
+        x_finish_click();
         XSync(xdpy, False);     /* the button releases must reach the server */
     }
 }

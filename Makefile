@@ -14,7 +14,7 @@
 #   make            Windows: build/i3-mouse.exe, with a MinGW-w64 GCC such as w64devkit
 #   make install    Windows: into %LOCALAPPDATA%\\Programs\\i3-mouse, with a Start menu entry
 #   make exe        Windows: build/i3-mouse-VERSION-x64.exe for a release, signed (make sign)
-#   make test-input Windows: sends real keys to a window of its own and checks what arrives
+#   make test-input Linux (in a private desktop), Windows: presses real keys and checks what arrives
 #   make shots      render every window; copy the README images into docs/images (Linux: docs/images/linux,
 #                   Windows: docs/images/windows)
 
@@ -306,6 +306,14 @@ shots: build/i3-mouse
 	cp build/shots/settings-general-dark.png build/shots/settings-appearance-light.png \
 	   build/shots/help-light.png build/shots/welcome-light.png build/shots/cheatsheet-normal-dark.png \
 	   docs/images/linux/
+
+# ---- real keys, to windows of the test's own, in a private X server
+INPUT_PKGS := x11 xtst xi
+build/test_grabs: tests/test_grabs.c | build
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags $(INPUT_PKGS)) $< $(shell pkg-config --libs $(INPUT_PKGS)) -o $@
+
+test-input: build/i3-mouse build/test_grabs
+	scripts/x11-sandbox.sh -d :88 -- ./build/test_grabs build/i3-mouse
 
 # ---- a Fedora RPM, built from make dist's tarball
 rpm: dist

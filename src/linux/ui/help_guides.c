@@ -266,6 +266,17 @@ static void shortcut_section(GtkWidget *page)
     part_settings_button(part_buttons(s), "Open General Settings", PANE_GENERAL);
 }
 
+static void popup_section(GtkWidget *page)
+{
+    GtkWidget *s = part_section(page, "A popup closes, or a menu doesn't open");
+    part_add(s, part_text("Firefox closes its popups when it seems to lose the focus, and a shortcut that i3 owns takes "
+                          "the focus for a moment. i3-mouse's own shortcut doesn't: record it in Settings › General "
+                          "rather than binding it in i3. Where GTK is older than 3.24.49, Firefox also needs "
+                          "<tt>MOZ_USE_XINPUT2=1</tt> in its environment."));
+    part_add(s, part_text("Menus of GTK apps want the keyboard for themselves, so they don't open while a mode holds it. "
+                          "Click them with <b>Enter</b>, which clicks and goes back to typing."));
+}
+
 static void tray_section(GtkWidget *page)
 {
     GtkWidget *s = part_section(page, "The tray icon is missing");
@@ -322,6 +333,7 @@ void help_build_troubleshooting(GtkWidget *page)
 {
     session_section(page);
     shortcut_section(page);
+    popup_section(page);
     tray_section(page);
     overlay_section(page);
     locker_section(page);

@@ -108,8 +108,9 @@ glib 2.88.4, gtk4 4.22.5, libadwaita 1.9.4, cairo 1.18.6, pango 1.57.1.
 - GTK installs its own process-wide X error handler when it opens its display:
   chain ours to the previous one (XSetErrorHandler returns it) and forward errors of
   other connections, or BadAccess from XGrabKey goes unseen (verified).
-- A keyboard grab by our own Xlib connection makes GDK see the window lose focus:
-  a shortcut recorder must not stop on focus-out while it holds the grab (verified).
+- A keyboard grab by our own Xlib connection makes GDK see the window lose focus,
+  unless it is on that very window (see X11 grabs and the focus): a shortcut recorder
+  must not stop on focus-out while it holds the grab (verified).
 
 ## Tray
 - i3bar speaks only XEmbed; snixembed bridges StatusNotifierItem into it. Left click
@@ -158,6 +159,37 @@ glib 2.88.4, gtk4 4.22.5, libadwaita 1.9.4, cairo 1.18.6, pango 1.57.1.
 - dbus-run-session reads the system's service files, so a test bus can start real
   desktop services (portals, ksecretd) with the real DISPLAY: give it a config with
   no service folders (verified).
+
+## X11 grabs and the focus · checked 2026-12-28
+X.Org 21.1.26, i3 4.25.1, GTK 3.24.52 and 4.22.5, Qt 6.11.3, Firefox 162.0, Chromium 159.
+- A keyboard grab, active or by a chord, sends the focused window FocusOut (NotifyGrab)
+  unless it is on that very window (xserver dix/events.c ActivateKeyboardGrab,
+  dix/enterleave.c). GDK takes it as losing the focus (gdkdevicemanager-core-x11.c), and
+  Firefox then closes every popup (nsWindow.cpp OnContainerFocusOutEvent; Mozilla bug
+  1683145, open). i3's own bindsyms do it too (verified; i3 #1490).
+- On the focused window itself, XInput 2 clients get nothing, core clients a FocusOut
+  with a FocusIn right behind it. Firefox listens with XInput 2 from GTK 3.24.49 on;
+  below that, or with MOZ_USE_XINPUT2=0, popups still close (verified with the latter);
+  MOZ_USE_XINPUT2=1 turns it on (nsAppRunner.cpp). Debian 12 has GTK 3.24.38, Ubuntu
+  24.04 has 3.24.41. Unverified there.
+- Passive grabs are looked up from the root down, so one on the root beats one on the
+  focused window, and nothing says that it came: try the root first, at every change
+  of focus.
+- X ends an active grab silently when its window is unmapped or destroyed. Grabbing
+  again from the same client only moves the grab, without events on the same window.
+- XGrabKeyboard returns GrabSuccess when its request failed with an X error: trap it.
+- i3 sets the focus with the time of the last event it saw; X ignores a request older
+  than the last change of focus. A test that sets the focus itself must then give i3 an
+  event (verified).
+- Chromium ignores focus events of grabs (x11_window.cc) and never lost its popups
+  (verified). Qt waits 100 ms for a FocusIn, and its menus open during a mode (verified).
+- GTK menus want a keyboard grab of their own: GtkMenu and combo boxes in GTK 3, every
+  popover in GTK 4 don't open while a mode holds the keyboard (verified; keynav #36).
+  They do with a click that leaves the mode, if the ungrab goes out before the release
+  of the button: a delayed release sent first kept GTK 3 combo boxes shut (verified).
+- Firefox loads an extension's popup on the press and shows it on the release. With
+  nothing in between, the first popup after a start gets no keys: button held 0 ms, 11
+  of 12 deaf; 12 ms, 2 of 6; 25 to 60 ms, 0 of 18; 40 ms from i3-mouse, 0 of 12.
 
 ## X11 scrolling · checked 2026-12-15
 Fedora 44: X.Org 21.1.26, kitty 0.47.1, alacritty 0.17.0 (winit 0.30.13), GTK

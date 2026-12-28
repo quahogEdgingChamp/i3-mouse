@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **Popups stay open on Linux.** `Super+M` closed whatever was open in Firefox: the
+  popup of an extension such as Bitwarden, the extensions panel, the menu of a web
+  page. Now the window in front doesn't notice when a mode starts, ends, or lets go
+  of the keyboard for `Super`.
+- On Linux a click holds the button for 40 ms. With no time at all between press and
+  release, the first extension popup after Firefox started didn't take any keys.
+- On Linux a shortcut that another program gives up works again by itself, as soon
+  as another window gets the focus.
+
 ## [0.4.0] - 2026-12-25
 
 i3-mouse comes to Windows: the same app for Windows 10 and 11, in one file that

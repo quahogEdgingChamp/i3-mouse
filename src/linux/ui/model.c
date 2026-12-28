@@ -946,9 +946,9 @@ static void owner_gone(GtkWidget *w, gpointer data)
 
 /* Capture stops when the owner widget is destroyed or its window goes away.
  * Viewing also stops when the window stops being active. Recording grabs the
- * keyboard, and X reports that grab to the window as losing focus, so it
- * otherwise stops only after one chord or Esc; while it runs no other app
- * gets a key anyway. */
+ * keyboard, which X may report to the window as losing focus (a grab on the
+ * root does), so it otherwise stops only after one chord or Esc; while it runs
+ * no other app gets a key anyway. */
 static void watch_owner(GtkWidget *owner, bool while_active)
 {
     forget_owner();

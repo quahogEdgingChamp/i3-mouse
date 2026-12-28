@@ -1,7 +1,8 @@
 /* Keys on X11. Keys are named by keycode, so a binding stays on its physical
- * key in any layout. The default mode's chords are passive grabs on the root
- * window; while a mode is on, an active keyboard grab takes every key, and is
- * let go while a passthrough modifier (Super) is held so Super chords reach i3.
+ * key in any layout. The default mode's chords are passive grabs; while a mode
+ * is on, an active keyboard grab takes every key, and is let go while a
+ * passthrough modifier (Super) is held so Super chords reach i3. Both sit on
+ * the window with the input focus, so that it never seems to lose the focus.
  * Around that sits everything that decides whether to grab at all: pause, an
  * excluded app in front, key capture for the shortcut recorder, sleep and
  * screen lockers. Only core grabs: ungrabbing an XInput 2 device grab after a
@@ -214,14 +215,82 @@ static void load_modmap(void)
     modmap_loaded = true;
 }
 
+/* Every grab goes on the window with the input focus, and follows it. When one
+ * starts on any other window, the root included, X tells the focused window
+ * that it lost the focus (FocusOut, NotifyGrab), and GTK takes that at its
+ * word: Firefox closed its popups at the first Super+M (Mozilla bug 1683145).
+ * A grab on the focused window itself sends XInput 2 clients, such as GTK 3
+ * and 4, nothing, and the others a FocusOut with a FocusIn right behind it. */
+static Window focus_win;        /* the root while no window has the focus */
+/* The focus may have moved, or X ended our keyboard grab along with its
+ * window (closed, or on a workspace no longer shown): look again. */
+static bool focus_stale = true;
+
 /* A chord with every combination of the lock modifiers, so Caps Lock or Num
- * Lock being on does not hide it. */
-static void grab_chord(int code, unsigned state, bool on)
+ * Lock being on does not hide it. Returns the first X error, or 0. */
+static int grab_chord(Window w, const keygrab *g, bool on)
 {
+    x_trap_begin();
     for (unsigned sub = ignored_mask;; sub = (sub - 1) & ignored_mask) {
-        if (on) XGrabKey(xdpy, code, state | sub, xroot, False, GrabModeAsync, GrabModeAsync);
-        else XUngrabKey(xdpy, code, state | sub, xroot);
+        if (on) XGrabKey(xdpy, g->code, g->state | sub, w, False, GrabModeAsync, GrabModeAsync);
+        else XUngrabKey(xdpy, g->code, g->state | sub, w);
         if (!sub) break;
+    }
+    return x_trap_end();
+}
+
+/* The root is asked first, because X looks for grabs there first: a chord that
+ * another program holds on it (an i3 bindsym) would never get to ours. The
+ * chord stays there when the focused window can't take it: that window is
+ * closing, or its app grabs the same chord. */
+static void take_chord(keygrab *g)
+{
+    g->taken = grab_chord(xroot, g, true) == BadAccess;
+    if (!g->taken && focus_win != xroot && !grab_chord(focus_win, g, true)) grab_chord(xroot, g, false);
+}
+
+static void drop_chord(const keygrab *g)
+{
+    grab_chord(xroot, g, false);
+    if (focus_win != xroot) grab_chord(focus_win, g, false);
+}
+
+static void drop_chords(void)
+{
+    x_trap_begin();
+    XUngrabKey(xdpy, AnyKey, AnyModifier, xroot);
+    if (focus_win != xroot) XUngrabKey(xdpy, AnyKey, AnyModifier, focus_win);
+    x_trap_end();
+    nheld = 0;
+}
+
+static void watch_focus(Window w, bool on)
+{
+    if (w == xroot) return;     /* always watched (x11.c) */
+    x_trap_begin();
+    XSelectInput(xdpy, w, on ? FocusChangeMask : NoEventMask);
+    x_trap_end();
+}
+
+/* Finds the window with the focus. Its FocusOut says when to look again, so
+ * after asking for that event it looks once more: the focus may have moved on
+ * before. The chords are dropped from the old window; sync_passive takes them
+ * on the new one. */
+static void follow_focus(void)
+{
+    for (int tries = 0; tries < 5; tries++) {
+        Window w;
+        int revert;
+        XGetInputFocus(xdpy, &w, &revert);
+        if (w == None || w == PointerRoot) w = xroot;
+        if (w == focus_win) {
+            focus_stale = false;
+            return;
+        }
+        drop_chords();
+        watch_focus(focus_win, false);
+        watch_focus(w, true);
+        focus_win = w;
     }
 }
 
@@ -330,15 +399,13 @@ static void sync_passive(void)
             held[i++].deflt = want[j].deflt;
             continue;
         }
-        grab_chord(held[i].code, held[i].state, false);
+        drop_chord(&held[i]);
         held[i] = held[--nheld];
         changed = true;
     }
     for (int i = 0; i < n; i++) {
         if (find_grab(held, nheld, &want[i]) >= 0) continue;
-        x_trap_begin();
-        grab_chord(want[i].code, want[i].state, true);
-        want[i].taken = x_trap_end() == BadAccess;
+        take_chord(&want[i]);
         held[nheld++] = want[i];
         changed = true;
     }
@@ -351,22 +418,17 @@ static void sync_passive(void)
 void kb_regrab(void)
 {
     if (!xdpy || x_keys_only) return;
-    XUngrabKey(xdpy, AnyKey, AnyModifier, xroot);
-    nheld = 0;
+    drop_chords();
     kb_sync();
 }
 
 int kb_probe_chord(keyid key, unsigned mods)
 {
-    int code = code_for(key);
-    if (!code) return -1;
+    keygrab g = {code_for(key), state_from_mods(mods), key, mods, false, false};
+    if (!g.code) return -1;
     if (!modmap_loaded) load_modmap();
-    unsigned state = state_from_mods(mods);
-    x_trap_begin();
-    grab_chord(code, state, true);
-    bool taken = x_trap_end() == BadAccess;
-    grab_chord(code, state, false);
-    XSync(xdpy, False);
+    bool taken = grab_chord(xroot, &g, true) == BadAccess;
+    grab_chord(xroot, &g, false);
     return taken;
 }
 
@@ -460,13 +522,26 @@ static const char *grab_error(int r)
     }
 }
 
-/* The key that turned the mode on may still be held under someone else's grab
+/* On the focused window, or on the root when that one is just going away. Xlib
+ * reports success for a request that failed, so the error decides. */
+static int grab_keyboard(void)
+{
+    x_trap_begin();
+    int r = XGrabKeyboard(xdpy, focus_win, False, GrabModeAsync, GrabModeAsync, CurrentTime);
+    if (!x_trap_end() && r != GrabNotViewable) return r;
+    return XGrabKeyboard(xdpy, xroot, False, GrabModeAsync, GrabModeAsync, CurrentTime);
+}
+
+/* Called again while we hold the keyboard, it moves the grab to the window that
+ * has the focus now; X sends no events for one that is there already.
+ * The key that turned the mode on may still be held under someone else's grab
  * (i3's own, for a bindsym that runs i3-mouse --mode), so failures are retried
  * for a second before giving up. */
 static void take_keyboard(void)
 {
-    int r = XGrabKeyboard(xdpy, xroot, False, GrabModeAsync, GrabModeAsync, CurrentTime);
+    int r = grab_keyboard();
     if (r == GrabSuccess) {
+        if (kbd_grabbed) return;
         kbd_grabbed = true;
         last_key_t = plat_now();
         if (!idle_id) idle_id = g_timeout_add_seconds(IDLE_CHECK_SECONDS, idle_check, NULL);
@@ -475,6 +550,7 @@ static void take_keyboard(void)
         kb_resync();
         return;
     }
+    if (kbd_grabbed) release_keyboard(false);   /* X had ended our grab, and someone was faster */
     double now = plat_now();
     if (!grab_fail_t0) grab_fail_t0 = now;
     if (now - grab_fail_t0 < GRAB_RETRY_SECONDS) {
@@ -518,12 +594,14 @@ static void sync_once(void)
         select_raw(true);
         return;
     }
+    bool stale = focus_stale;
+    if (stale) follow_focus();
     bool mode_on = engine_mode() != MODE_DEFAULT && !paused && !capture_fn;
     bool capturing = capture_fn && !suspended;
     bool swallowing = capturing && capture_swallow && !capture_failed;
     bool passing = mode_on && passthrough_held();
     bool want = swallowing || (mode_on && !passing);
-    if (want && !kbd_grabbed) take_keyboard();
+    if (want && (!kbd_grabbed || stale)) take_keyboard();
     else if (!want && kbd_grabbed) release_keyboard(passing);
     if (!want) cancel_retry();
     select_raw(capturing && !capture_swallow);
@@ -558,8 +636,10 @@ void kb_shutdown(void)
     kbd_grabbed = false;
     if (idle_id) g_source_remove(idle_id);
     idle_id = 0;
-    if (!x_keys_only) XUngrabKey(xdpy, AnyKey, AnyModifier, xroot);
-    nheld = 0;
+    if (!x_keys_only) {
+        drop_chords();
+        watch_focus(focus_win, false);
+    }
     select_raw(false);
     stopped = true;
 }
@@ -648,6 +728,14 @@ bool kb_event(XEvent *e)
     case KeyRelease:
         if (!x_keys_only) on_key(&e->xkey);
         return true;
+    case FocusIn:
+    case FocusOut:
+        /* A grab that starts or ends, ours or i3's, moves no focus. But one that
+         * ends while we hold the keyboard may be ours. */
+        if (e->xfocus.mode == NotifyGrab || (e->xfocus.mode == NotifyUngrab && !kbd_grabbed)) return true;
+        focus_stale = true;
+        kb_sync();
+        return true;
     case MappingNotify:
         XRefreshKeyboardMapping(&e->xmapping);
         if (e->xmapping.request != MappingPointer) {
@@ -669,6 +757,7 @@ bool kb_event(XEvent *e)
 
 bool kb_init(void)
 {
+    focus_win = xroot;
     load_modmap();
     if (!x_keys_only) {
         Bool supported = False;

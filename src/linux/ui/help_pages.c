@@ -331,5 +331,6 @@ const help_topic HELP_TOPICS[HELP_TOPIC_COUNT] = {
      "xprop wm_class", help_build_customizing},
     {"troubleshooting", "help-browser-symbolic", "Troubleshooting",
      "problem fix wayland x11 session conflict grab bindsym tray snixembed appindicator compositor picom locker "
-     "password game remote desktop diagnostics log doctor wrong way", help_build_troubleshooting},
+     "password game remote desktop diagnostics log doctor wrong way popup menu extension firefox gtk focus closes",
+     help_build_troubleshooting},
 };

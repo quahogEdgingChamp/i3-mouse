@@ -224,6 +224,9 @@ another hotkey tool, can own the shortcut:
 bindsym $mod+m exec --no-startup-id i3-mouse --mode normal
 ```
 
+A shortcut that i3 owns takes the focus from the window in front for a moment, and
+Firefox then closes its popups. i3-mouse's own shortcut leaves them open.
+
 `i3-mouse --mode NAME`, `--show settings|help|cheatsheet`, `--pause`, `--resume`
 and `--quit` all go to the copy that runs.
 
@@ -279,6 +282,11 @@ On Linux:
 - **The shortcut does nothing.** Another program, usually an i3 `bindsym`, already
   uses it. **Settings › General** says so: record another shortcut, or bind it in
   i3 as above.
+- **It closes a popup in Firefox.** An i3 `bindsym` does that, whatever it runs: let
+  i3-mouse have the shortcut. Where GTK is older than 3.24.49, as on Debian 12,
+  Firefox also needs `MOZ_USE_XINPUT2=1` in its environment.
+- **A menu doesn't open in mouse mode.** Menus of GTK apps want the keyboard for
+  themselves. Click with `Enter`, which lets go of it.
 - **"This is a Wayland session."** Log in to an X11 session such as i3.
 - **No tray icon.** See the tray notes under Install; the shortcut works without it.
 - **A padlock on the tray icon.** A screen locker or password prompt holds the

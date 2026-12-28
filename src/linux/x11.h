@@ -41,6 +41,7 @@ bool        x_wm_class(Window w, char *cls, size_t clslen, char *inst, size_t in
 int         x_monitors(prect *px, int max);    /* monitors in device pixels, primary first */
 void        x_read_monitors(void);
 double      x_read_scale(void);                 /* Xft.dpi / 96 from RESOURCE_MANAGER, at least 1 */
+void        x_finish_click(void);               /* releases a click's button: before anything else the pointer does */
 Window      x_ident(void);                      /* the running copy's marker window, or None */
 #define     X_IDENT_SELECTION "_I3MOUSE_S%d"     /* owned by x_ident() on screen %d */
 #define     X_HELD_PROPERTY   "_I3MOUSE_HELD"    /* on x_ident(): the chords it grabs, one per line */
@@ -59,7 +60,7 @@ void        kb_front_refresh(void);             /* the focused window changed, o
 void        kb_suspend(const char *why, bool quiet);
 void        kb_wake(void);                      /* after sleep or unlock: held keys and grabs again */
 void        kb_shutdown(void);                  /* drops every grab */
-/* Tries to grab the chord: 0 free, 1 taken by another client, -1 no such key. */
+/* Tries to grab the chord on the root window: 0 free, 1 taken there, -1 no such key. */
 int         kb_probe_chord(keyid key, unsigned mods);
 
 /* ---- wheel.c (and plat_scroll) ---- */

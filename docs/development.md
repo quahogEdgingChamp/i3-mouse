@@ -17,7 +17,8 @@ src/macos/ui/       Swift: menu bar item, Settings, Help, Welcome, cheat sheet, 
 src/linux/          Linux backend and app (X11):
   app.h             what the backend offers the UI, and what the UI implements
   x11.c             the X connection on the GLib main loop, pointer, log, problems
-  keyboard.c        grabs, conflicts, pause, excluded apps, key capture, idle limit
+  keyboard.c        grabs on the focused window, conflicts, pause, excluded apps,
+                    key capture, idle limit
   wheel.c           wheel clicks, through a real pointer's scroll axes
   overlay.c         ring, hints, grid and cheat sheet windows
   session.c         sleep, lock screen, screen savers and lockers
@@ -41,7 +42,8 @@ src/windows/        Windows backend and app (Win32, GDI+):
                     Settings, Help, Welcome, tray, updater, install.c, --render-ui
 tests/              engine, config and naming tests; draw_shots.c renders every
                     drawing to PNG; ui_fake_backend.c runs the Linux UI without X11;
-                    test_input.c sends real keys to i3-mouse on Windows
+                    test_grabs.c and test_input.c send real keys to i3-mouse, on
+                    Linux and on Windows
 packaging/macos/    Info.plist, the icon renderer
 packaging/linux/    desktop file, AppStream metadata, icon renderer, RPM spec
 packaging/windows/  resources, manifest, icon renderer
@@ -124,6 +126,7 @@ make            # build/i3-mouse, with the tray icon and windows
 make UI=0       # the same without GTK: keys, overlay and config file only
 make test       # engine and naming tests, with AddressSanitizer and UBSan
                 # (SANITIZE= without the sanitizer runtimes)
+make test-input # real keys, in the sandbox: see below
 make install    # into PREFIX (~/.local), with the desktop file, metadata and icons
 make uninstall  # also removes the login entry; the config stays
 make shots      # render every window in the sandbox into build/shots; README images to docs/images/linux
@@ -144,11 +147,15 @@ scripts/x11-sandbox.sh -d :91 -c -t -- ./build/i3-mouse --selftest
 ```
 
 The script starts Xvfb with i3 and its bar (`-c` adds picom, `-t` snixembed for a
-tray) on a D-Bus session of its own that starts no desktop services, with private
-XDG config, state, data, cache and runtime folders, then runs the command and
-removes it all, however it ends. Take screenshots inside with
+tray) on a D-Bus session of its own that starts no desktop services, with a private
+home and XDG config, state, data, cache and runtime folders, then runs the command
+and removes it all, however it ends. Take screenshots inside with
 `import -window root shot.png`. It refuses a display number already in use.
 
+- `make test-input` presses real keys and checks what the windows there make of it:
+  that the focused one never thinks it lost the focus and gets no key of a mode, that
+  modes and shortcuts go on wherever the focus moves, that a screen locker gets the
+  keyboard, and that a click is one a program can work with.
 - `--selftest` drives the pointer through every mode and checks where it lands.
 - `--render-ui DIR` draws every window, light and dark, into PNG files.
 - `tests/ui_fake_backend.c` runs the GTK interface on a stand-in backend whose
@@ -275,6 +282,14 @@ On macOS:
 
 On Linux:
 
+- A keyboard grab makes X tell the focused window that it lost the focus, and
+  Firefox then closes its popups; only a grab on that very window goes unnoticed.
+  So the shortcuts and the modes grab there and follow the focus. The root window is
+  for when no window has the focus or that window can't take the grab. X drops such
+  a grab without a word when its window goes: every change of focus takes it again.
+- A click's release is held back for 40 ms, by the X server (XTest's delay), which
+  then also holds back whatever we send later. So it goes out last: a menu that
+  opens on the press must find the keyboard free when the click leaves the mode.
 - A keyboard grab held while a screen locker starts keeps the locker from
   locking (i3lock gives up and leaves the screen unlocked). Modes end and the
   grab goes when logind locks or suspends, when a ScreenSaver service or the X
